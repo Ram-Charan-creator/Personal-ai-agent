@@ -662,7 +662,27 @@ function pickBestVoice(isTelugu) {
   );
 }
 
+let speechWatchdog = null;
+
+function clearSpeechWatchdog() {
+  if (speechWatchdog) {
+    clearTimeout(speechWatchdog);
+    speechWatchdog = null;
+  }
+}
+
+function resumeVoiceLoopIfActive() {
+  if (state.voiceLoopActive && !state.isListening && !state.isSending && !state.isSpeaking) {
+    setTimeout(() => {
+      if (state.voiceLoopActive && !state.isListening && !state.isSending && !state.isSpeaking) {
+        startVoiceRecognition();
+      }
+    }, 300);
+  }
+}
+
 function stopSpeaking() {
+  clearSpeechWatchdog();
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
@@ -673,20 +693,18 @@ function stopSpeaking() {
 }
 
 function speakText(rawText) {
+  clearSpeechWatchdog();
+
   if (!state.autoSpeak || !('speechSynthesis' in window)) {
     setOrbState('idle');
-    if (state.voiceLoopActive && !state.isListening) {
-      setTimeout(() => startVoiceRecognition(), 350);
-    }
+    resumeVoiceLoopIfActive();
     return;
   }
 
   const text = cleanForSpeech(rawText);
   if (!text) {
     setOrbState('idle');
-    if (state.voiceLoopActive && !state.isListening) {
-      setTimeout(() => startVoiceRecognition(), 350);
-    }
+    resumeVoiceLoopIfActive();
     return;
   }
 
@@ -700,26 +718,40 @@ function speakText(rawText) {
   utterance.rate = 0.94;
   utterance.pitch = 1.02;
 
+  let started = false;
+
+  const finishSpeech = () => {
+    clearSpeechWatchdog();
+    state.isSpeaking = false;
+    if (state.orbState === 'speaking') setOrbState('idle');
+    resumeVoiceLoopIfActive();
+  };
+
   utterance.onstart = () => {
+    started = true;
     state.isSpeaking = true;
     setOrbState('speaking');
   };
-  utterance.onend = () => {
-    state.isSpeaking = false;
-    if (state.orbState === 'speaking') setOrbState('idle');
-    if (state.voiceLoopActive && !state.isListening && !state.isSending) {
-      setTimeout(() => startVoiceRecognition(), 350);
-    }
-  };
-  utterance.onerror = () => {
-    state.isSpeaking = false;
-    if (state.orbState === 'speaking') setOrbState('idle');
-    if (state.voiceLoopActive && !state.isListening && !state.isSending) {
-      setTimeout(() => startVoiceRecognition(), 450);
-    }
-  };
+  utterance.onend = finishSpeech;
+  utterance.onerror = finishSpeech;
 
   window.speechSynthesis.speak(utterance);
+
+  // Watchdog: if browser blocks autoplay TTS or never fires onend, resume voice loop cleanly
+  const maxMs = Math.min(18000, Math.max(3500, text.length * 100));
+  speechWatchdog = setTimeout(() => {
+    if (!started || (!window.speechSynthesis.speaking && !window.speechSynthesis.pending)) {
+      finishSpeech();
+    }
+  }, 900);
+
+  // Hard cap watchdog in case onend hangs
+  setTimeout(() => {
+    if (state.isSpeaking) {
+      stopSpeaking();
+      resumeVoiceLoopIfActive();
+    }
+  }, maxMs);
 }
 
 if ('speechSynthesis' in window) {
@@ -822,17 +854,16 @@ function startVoiceRecognition() {
 
   recognition.onend = () => {
     const transcript = (latestTranscript || el.commandInput.value).trim();
-    if (state.isListening && !hasSubmittedVoice && !transcript) {
-      try {
-        recognition.start();
-        return;
-      } catch {
-        // fall through
-      }
-    }
+    const shouldKeepLoop = state.voiceLoopActive && !hasSubmittedVoice && !transcript;
     stopListening();
     if (transcript && !hasSubmittedVoice) {
       submitVoiceTranscript(transcript);
+    } else if (shouldKeepLoop) {
+      setTimeout(() => {
+        if (state.voiceLoopActive && !state.isListening && !state.isSending && !state.isSpeaking) {
+          startVoiceRecognition();
+        }
+      }, 250);
     }
   };
 
@@ -1695,8 +1726,12 @@ async function handleGoogleConnect() {
     await connectGoogle(clientId);
     syncGoogleUI();
   } catch (err) {
-    el.googleConnError.textContent = err.message || 'Google connection failed.';
+    const msg = err?.message || 'Google connection failed.';
+    el.googleConnError.textContent = `${msg} (Check Test Users & Authorized Origins in Google Cloud Console)`;
     el.googleConnError.classList.remove('hidden');
+    if (state.history.length > 0) {
+      showError(el.googleConnError.textContent, false);
+    }
   } finally {
     el.googleConnectBtn.disabled = false;
   }
