@@ -1642,6 +1642,15 @@ async function sendMessage(rawText) {
 
     await resolveActionsForTurn(data.actions, assistantTurn);
 
+    // Auto-open the first curated resource in Preview when no direct open_url action was triggered
+    const hasDirectLaunch = assistantTurn.launch_links.length > 0;
+    if (!hasDirectLaunch && safeResources.length > 0) {
+      openPreview(safeResources[0]);
+      if (window.innerWidth < 1024) {
+        state.mobilePreviewView = 'chat';
+      }
+    }
+
     state.history.push(assistantTurn);
     if (state.history.length > 12) state.history = state.history.slice(-12);
 
