@@ -815,11 +815,26 @@ function stopListening() {
   if (state.orbState === 'listening') setOrbState('idle');
 }
 
+function isStopVoiceCommand(text) {
+  const norm = String(text || '')
+    .toLowerCase()
+    .replace(/[.,!?]/g, '')
+    .trim();
+  return /^(stop|stop listening|cherry stop|stop cherry|pause|quit|ఆపు|ఆపేయ్|ఆపండి)$/.test(norm);
+}
+
 function submitVoiceTranscript(transcript) {
   if (hasSubmittedVoice) return;
   const cleaned = String(transcript || '').trim();
   if (!cleaned) return;
   hasSubmittedVoice = true;
+  if (isStopVoiceCommand(cleaned)) {
+    state.voiceLoopActive = false;
+    el.commandInput.value = '';
+    stopListening();
+    stopSpeaking();
+    return;
+  }
   stopListening();
   sendMessage(cleaned);
 }
@@ -867,13 +882,18 @@ function startVoiceRecognition() {
   };
 
   recognition.onerror = (event) => {
-    if (event.error === 'no-speech' && state.isListening && !hasSubmittedVoice) {
+    if (event.error === 'no-speech' && state.voiceLoopActive && !hasSubmittedVoice) {
       return;
     }
-    state.voiceLoopActive = false;
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      state.voiceLoopActive = false;
+      stopListening();
+      showError('Microphone permission denied. Please allow mic access or type.', false);
+      return;
+    }
     stopListening();
-    if (event.error !== 'aborted' && event.error !== 'no-speech') {
-      showError('Microphone unavailable. Please type your message instead.', false);
+    if (state.voiceLoopActive && !state.isSending && !state.isSpeaking) {
+      setTimeout(() => resumeVoiceLoopIfActive(), 350);
     }
   };
 
@@ -1691,6 +1711,7 @@ async function sendMessage(rawText) {
         ? 'Request timed out. Tap Retry to try again.'
         : err?.message || 'Something went wrong. Tap Retry.';
     showError(msg, true);
+    resumeVoiceLoopIfActive();
   } finally {
     clearTimeout(timeoutId);
     state.isSending = false;
