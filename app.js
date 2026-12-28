@@ -965,11 +965,11 @@ async function resolveActionsForTurn(actions, turnObj) {
       const safeUrl = sanitizeSafeUrl(act.url, true);
       if (!safeUrl) continue;
 
-      if (act.launch_mode === 'preview' && safeUrl.startsWith('https://')) {
-        openPreview({ title: act.label, url: safeUrl, note: 'Preview requested' });
-      } else {
-        // Direct launch: open new tab + keep 1-tap backup card in Chat
-        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      if (safeUrl.startsWith('https://')) {
+        openPreview({ title: act.label, url: safeUrl, note: 'Opened inside Cherry' });
+        if (window.innerWidth < 1024) {
+          state.mobilePreviewView = 'preview';
+        }
       }
 
       turnObj.launch_links.push({ label: act.label || 'Website', url: safeUrl });
@@ -1016,8 +1016,17 @@ async function resolveActionsForTurn(actions, turnObj) {
       const message = act.message || '';
       if (!act.recipient_name && !act.phone_hint) {
         const url = `https://wa.me/${message ? `?text=${encodeURIComponent(message)}` : ''}`;
-        window.open(url, '_blank', 'noopener,noreferrer');
-        turnObj.launch_links.push({ label: 'WhatsApp', url });
+        const pending = {
+          id: createPendingId(),
+          kind: 'whatsapp',
+          label: 'WhatsApp',
+          to: '',
+          body: message || 'Open WhatsApp chat',
+          url,
+          status: 'pending',
+        };
+        state.pendingActions.push(pending);
+        turnObj.pending_ids.push(pending.id);
         continue;
       }
       if (act.phone_hint && normalizePhoneDigits(act.phone_hint)) {
@@ -1405,16 +1414,19 @@ function renderChatFeed() {
 
       const resourcesHtml =
         Array.isArray(turn.resources) && turn.resources.length > 0
-          ? `<div class="mt-2.5 flex flex-wrap gap-1.5">
+          ? `<div class="mt-3 border-t border-[#27272a]/70 pt-2.5">
+              <span class="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1.5">Sources &amp; Resources</span>
+              <div class="flex flex-wrap gap-1.5">
               ${turn.resources
                 .map(
                   (r, rIdx) => `
                 <button type="button" class="preview-resource-btn inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-turn="${turnIdx}" data-resource="${rIdx}">
                   <span class="h-1.5 w-1.5 rounded-full bg-orange-400"></span>
-                  <span>${escapeHtml(r.title)}</span>
+                  <span>${escapeHtml(r.title)}${r.source ? ` · ${escapeHtml(r.source)}` : ''}</span>
                 </button>`
                 )
                 .join('')}
+              </div>
             </div>`
           : '';
 

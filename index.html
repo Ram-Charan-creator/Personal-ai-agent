@@ -56,6 +56,31 @@
       display: none;
     }
     @media (max-width: 1023px) {
+      #workspaceShell[data-layout="chat-with-orb"] {
+        height: calc(100dvh - 3.5rem);
+        overflow: hidden;
+      }
+      #workspaceShell[data-layout="chat-with-orb"] #leftPane {
+        padding-top: 0.5rem;
+        padding-bottom: 0.25rem;
+        flex-shrink: 0;
+      }
+      #workspaceShell[data-layout="chat-with-orb"] #orbContainer #voiceOrbCanvas {
+        width: 104px;
+        height: 104px;
+      }
+      #workspaceShell[data-layout="chat-with-orb"] #chatColumn {
+        flex: 1 1 0%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      #workspaceShell[data-layout="chat-with-orb"] #chatScrollArea {
+        flex: 1 1 0%;
+        min-height: 0;
+        overflow-y: auto;
+        padding-bottom: 7.5rem;
+      }
       #workspaceShell[data-layout="chat-with-orb"] #inputDock {
         position: fixed;
         bottom: 0;
@@ -66,10 +91,7 @@
         border-top: 1px solid #27272a;
         background-color: rgba(9, 9, 11, 0.96);
         backdrop-filter: blur(10px);
-        padding: 0.625rem 1rem calc(0.625rem + env(safe-area-inset-bottom));
-      }
-      #workspaceShell[data-layout="chat-with-orb"] #chatScrollArea {
-        padding-bottom: 9rem;
+        padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
       }
     }
     @media (min-width: 1024px) {
