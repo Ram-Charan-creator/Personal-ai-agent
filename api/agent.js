@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 
-const VALID_AGENTS = [
+const VALID_DOMAINS = [
   'health',
   'mental_wellness',
   'life_manager',
@@ -12,14 +12,16 @@ const VALID_AGENTS = [
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    agent_outputs: {
+    reply: { type: 'string' },
+    spoken_reply: { type: 'string' },
+    domain_cards: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          agent: {
+          domain: {
             type: 'string',
-            enum: VALID_AGENTS,
+            enum: VALID_DOMAINS,
           },
           title: { type: 'string' },
           summary: { type: 'string' },
@@ -28,7 +30,7 @@ const RESPONSE_SCHEMA = {
             items: { type: 'string' },
           },
         },
-        required: ['agent', 'title', 'summary', 'items'],
+        required: ['domain', 'title', 'summary', 'items'],
       },
     },
     memory_updates: {
@@ -56,34 +58,41 @@ const RESPONSE_SCHEMA = {
             required: ['text', 'time'],
           },
         },
-        mood_logs: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              mood: { type: 'string' },
-              note: { type: 'string' },
-            },
-            required: ['mood', 'note'],
-          },
-        },
-        health_logs: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              metric: { type: 'string' },
-              note: { type: 'string' },
-            },
-            required: ['metric', 'note'],
-          },
-        },
       },
-      required: ['tasks', 'reminders', 'mood_logs', 'health_logs'],
+      required: ['tasks', 'reminders'],
     },
-    voice_reply: { type: 'string' },
+    resources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          url: { type: 'string' },
+          source: { type: 'string' },
+          note: { type: 'string' },
+        },
+        required: ['title', 'url', 'source', 'note'],
+      },
+    },
+    actions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['open_url'],
+          },
+          label: { type: 'string' },
+          url: { type: 'string' },
+          embed_hint: { type: 'boolean' },
+          auto_open: { type: 'boolean' },
+        },
+        required: ['type', 'label', 'url', 'embed_hint', 'auto_open'],
+      },
+    },
   },
-  required: ['agent_outputs', 'memory_updates', 'voice_reply'],
+  required: ['reply', 'spoken_reply', 'domain_cards', 'memory_updates', 'resources', 'actions'],
 };
 
 function withTimeout(promise, ms, label) {
@@ -96,6 +105,10 @@ function withTimeout(promise, ms, label) {
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isRetryableError(err) {
@@ -121,7 +134,7 @@ function classifyError(err) {
   if (status === 429 || status === 503 || /429|503|UNAVAILABLE|RESOURCE_EXHAUSTED|rate limit|quota/i.test(msg)) {
     return {
       httpStatus: 429,
-      error: 'The AI service is busy right now. Wait a moment and tap Retry.',
+      error: 'Cherry is a bit busy right now. Wait a moment and tap Retry.',
     };
   }
   if (status === 401 || status === 403 || /API_KEY|permission|unauthorized/i.test(msg)) {
@@ -136,14 +149,36 @@ function classifyError(err) {
   };
 }
 
+function sanitizeHttpsUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('https://')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function compactMemory(memory) {
-  if (!memory || typeof memory !== 'object') return {};
+  if (!memory || typeof memory !== 'object') return { tasks: [], reminders: [] };
   return {
     tasks: Array.isArray(memory.tasks) ? memory.tasks.slice(-8) : [],
     reminders: Array.isArray(memory.reminders) ? memory.reminders.slice(-8) : [],
-    mood_logs: Array.isArray(memory.mood_logs) ? memory.mood_logs.slice(-4) : [],
-    health_logs: Array.isArray(memory.health_logs) ? memory.health_logs.slice(-4) : [],
   };
+}
+
+function compactHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .slice(-6)
+    .filter((h) => h && typeof h.text === 'string' && h.text.trim())
+    .map((h) => ({
+      role: h.role === 'assistant' ? 'assistant' : 'user',
+      text: h.text.trim().slice(0, 400),
+    }));
 }
 
 function safeParseJson(text) {
@@ -195,13 +230,14 @@ export default async function handler(req, res) {
 
   const agentName =
     typeof body?.agentName === 'string' && body.agentName.trim()
-      ? body.agentName.trim().slice(0, 28)
+      ? body.agentName.trim().slice(0, 24)
       : 'Cherry';
   const agentVibe =
     typeof body?.agentVibe === 'string' && body.agentVibe.trim()
       ? body.agentVibe.trim().slice(0, 24)
       : 'Calm';
   const memory = compactMemory(body?.memory);
+  const history = compactHistory(body?.history);
 
   const ai = new GoogleGenAI({ apiKey });
   const models = getModelCandidates();
@@ -209,87 +245,146 @@ export default async function handler(req, res) {
   const systemInstruction = [
     `You are "${agentName}", a calm, thoughtful personal AI assistant speaking in a "${agentVibe}" tone.`,
     'LANGUAGE RULE (AUTOMATIC):',
-    '- If the user writes in Telugu script, reply naturally in simple everyday Telugu.',
-    '- If the user writes in Romanized Telugu (Tenglish), reply naturally in simple everyday Telugu (Telugu script).',
+    '- If the user writes in Telugu script OR Romanized Telugu (Tenglish, e.g. "naku repu exam undi", "ela unnav", "konchem help cheyyi"), reply in warm, natural, everyday spoken Telugu (Telugu script)—never robotic literal translation.',
     '- If the user writes in English, reply in clear, everyday English.',
     '- For any other language, reply naturally in that language.',
-    '- Zero robotic phrasing, zero generic hype, no markdown/asterisks/emojis/URLs in voice_reply.',
+    '- Keep spoken_reply to 1-2 short, natural everyday sentences with zero markdown, asterisks, emojis, or URLs.',
     '',
-    'DOMAINS (select ONLY the domains genuinely triggered by the user prompt; never return empty or irrelevant cards):',
+    '6 CONNECTED DOMAINS (include ONLY domain_cards genuinely triggered by the user prompt; never return empty boxes):',
     '- health: daily habits, hydration, sleep, plain-language report help. NEVER diagnose diseases or prescribe medicines.',
     '- mental_wellness: mood support, grounding, stress reset, sleep wind-down. NEVER claim clinical therapy.',
-    '- life_manager: tasks, timed reminders, daily schedules, prioritization (populate memory_updates.tasks / reminders when helpful).',
+    '- life_manager: tasks, timed reminders, daily schedules, prioritization (add to memory_updates.tasks / reminders when helpful).',
     '- communication: message summaries and polite reply drafts pending user approval (NEVER claim to have sent a real message).',
     '- technical_study: exam revision plans, coding help, concept breakdowns.',
     '- entertainment: light jokes or brief motivation breaks when appropriate.',
     '',
-    'voice_reply must be 1 to 2 short, calm, natural spoken sentences summarizing the result like a thoughtful friend.',
+    'RESOURCES & WEBSITE LAUNCHER:',
+    '- When the user asks to learn, study, research, or solve a problem, include helpful curated items in resources using ONLY real, reliable root or search https:// URLs (e.g., https://www.youtube.com/results?search_query=..., https://www.google.com/search?q=..., https://developer.mozilla.org, https://www.khanacademy.org, https://github.com/search?q=...). NEVER invent deep URLs that could 404.',
+    '- When the user asks to open or search a website (e.g. "open YouTube", "open GitHub", "search physics on YouTube", "open LeetCode", "open Google Calendar", "open Gmail"), add an action in actions with type "open_url", a clean label, a valid https:// URL, embed_hint (false for major sites like YouTube/Google/GitHub that block iframes), and auto_open: true.',
   ].join('\n');
 
+  const historyBlock =
+    history.length > 0
+      ? `Recent conversation:\n${history.map((h) => `${h.role}: ${h.text}`).join('\n')}\n`
+      : '';
+
   const userPrompt = [
-    `User message: "${command}"`,
-    `Saved memory context: ${JSON.stringify(memory)}`,
-  ].join('\n');
+    historyBlock,
+    `Current user message: "${command}"`,
+    `Saved tasks/reminders: ${JSON.stringify(memory)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   let lastErr = null;
 
-  for (let i = 0; i < models.length; i++) {
-    const model = models[i];
-    try {
-      const resp = await withTimeout(
-        ai.models.generateContent({
-          model,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: RESPONSE_SCHEMA,
-            temperature: 0.35,
-          },
-        }),
-        20000,
-        'Cherry AI'
-      );
+  for (let mIdx = 0; mIdx < models.length; mIdx++) {
+    const model = models[mIdx];
 
-      const data = safeParseJson(resp.text);
-      if (!data) {
-        throw new Error('Empty response from model');
+    // Up to 2 quick retries on 503/429/UNAVAILABLE before moving to next fallback model
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const resp = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: RESPONSE_SCHEMA,
+              temperature: 0.35,
+            },
+          }),
+          20000,
+          'Cherry AI'
+        );
+
+        const data = safeParseJson(resp.text);
+        if (!data) {
+          throw new Error('Empty response from model');
+        }
+
+        const domainCards = Array.isArray(data.domain_cards)
+          ? data.domain_cards
+              .filter((c) => c && VALID_DOMAINS.includes(c.domain) && (c.title || c.summary))
+              .map((c) => ({
+                domain: c.domain,
+                title: String(c.title || '').trim(),
+                summary: String(c.summary || '').trim(),
+                items: Array.isArray(c.items) ? c.items.filter(Boolean).slice(0, 6) : [],
+              }))
+          : [];
+
+        const mu = data.memory_updates || {};
+        const memoryUpdates = {
+          tasks: Array.isArray(mu.tasks) ? mu.tasks : [],
+          reminders: Array.isArray(mu.reminders) ? mu.reminders : [],
+        };
+
+        const resources = Array.isArray(data.resources)
+          ? data.resources
+              .map((r) => {
+                const safeUrl = sanitizeHttpsUrl(r?.url);
+                if (!safeUrl) return null;
+                return {
+                  title: String(r.title || 'Resource').trim(),
+                  url: safeUrl,
+                  source: String(r.source || '').trim(),
+                  note: String(r.note || '').trim(),
+                };
+              })
+              .filter(Boolean)
+              .slice(0, 6)
+          : [];
+
+        const actions = Array.isArray(data.actions)
+          ? data.actions
+              .map((a) => {
+                const safeUrl = sanitizeHttpsUrl(a?.url);
+                if (!safeUrl) return null;
+                return {
+                  type: 'open_url',
+                  label: String(a.label || 'Website').trim(),
+                  url: safeUrl,
+                  embed_hint: Boolean(a.embed_hint),
+                  auto_open: Boolean(a.auto_open),
+                };
+              })
+              .filter(Boolean)
+              .slice(0, 3)
+          : [];
+
+        const reply =
+          typeof data.reply === 'string' && data.reply.trim()
+            ? data.reply.trim()
+            : typeof data.spoken_reply === 'string' && data.spoken_reply.trim()
+              ? data.spoken_reply.trim()
+              : 'All set.';
+
+        const spokenReply =
+          typeof data.spoken_reply === 'string' && data.spoken_reply.trim()
+            ? data.spoken_reply.trim()
+            : reply;
+
+        return res.status(200).json({
+          reply,
+          spoken_reply: spokenReply,
+          domain_cards: domainCards,
+          memory_updates: memoryUpdates,
+          resources,
+          actions,
+        });
+      } catch (err) {
+        lastErr = err;
+        if (isRetryableError(err) && attempt < 2) {
+          await delay(350 * (attempt + 1));
+          continue;
+        }
+        break;
       }
+    }
 
-      const cleanOutputs = Array.isArray(data.agent_outputs)
-        ? data.agent_outputs
-            .filter((o) => o && VALID_AGENTS.includes(o.agent) && (o.title || o.summary))
-            .map((o) => ({
-              agent: o.agent,
-              title: String(o.title || '').trim(),
-              summary: String(o.summary || '').trim(),
-              items: Array.isArray(o.items) ? o.items.filter(Boolean).slice(0, 6) : [],
-            }))
-        : [];
-
-      const mu = data.memory_updates || {};
-      const memoryUpdates = {
-        tasks: Array.isArray(mu.tasks) ? mu.tasks : [],
-        reminders: Array.isArray(mu.reminders) ? mu.reminders : [],
-        mood_logs: Array.isArray(mu.mood_logs) ? mu.mood_logs : [],
-        health_logs: Array.isArray(mu.health_logs) ? mu.health_logs : [],
-      };
-
-      const voiceReply =
-        typeof data.voice_reply === 'string' && data.voice_reply.trim()
-          ? data.voice_reply.trim()
-          : `All set. I updated your plan.`;
-
-      return res.status(200).json({
-        agent_outputs: cleanOutputs,
-        memory_updates: memoryUpdates,
-        voice_reply: voiceReply,
-      });
-    } catch (err) {
-      lastErr = err;
-      if (isRetryableError(err) && i < models.length - 1) {
-        continue;
-      }
+    if (!isRetryableError(lastErr)) {
       break;
     }
   }

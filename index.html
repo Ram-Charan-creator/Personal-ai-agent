@@ -38,31 +38,37 @@
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #09090b; }
     ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 9999px; }
-    #stickyOrbBar.is-compact #voiceOrbCanvas {
-      width: 96px;
-      height: 96px;
+
+    /* Smooth slide-in for Right Side Panel */
+    #rightPanel {
+      transition: opacity 260ms ease, transform 260ms ease;
     }
-    #stickyOrbBar.is-compact {
-      padding-top: 0.5rem;
-      padding-bottom: 0.5rem;
+    #rightPanel.panel-hidden {
+      display: none;
     }
   </style>
 </head>
-<body class="min-h-screen bg-[#09090b] text-zinc-100 antialiased selection:bg-sky-500/30 selection:text-sky-200 overflow-x-hidden">
+<body class="min-h-screen bg-[#09090b] text-zinc-100 antialiased selection:bg-sky-500/30 selection:text-sky-200 overflow-x-hidden flex flex-col">
   <!-- iOS Safari Install Tip -->
   <div id="iosTipBanner" class="hidden border-b border-[#27272a] bg-[#18181b] px-4 py-2 text-xs text-zinc-300">
-    <div class="mx-auto flex max-w-2xl items-center justify-between gap-3">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-3">
       <span>Install on iPhone: tap <strong class="text-white">Share</strong> &rarr; <strong class="text-white">Add to Home Screen</strong></span>
       <button id="dismissIosTipBtn" type="button" class="rounded-md px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-white transition">Dismiss</button>
     </div>
   </div>
 
   <!-- Minimal Header -->
-  <header class="border-b border-[#27272a]/80 bg-[#09090b]">
-    <div class="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
-      <span id="headerAgentName" class="text-sm font-semibold tracking-tight text-white">Cherry</span>
+  <header class="sticky top-0 z-30 h-14 border-b border-[#27272a]/80 bg-[#09090b]/95 backdrop-blur-md">
+    <div class="mx-auto flex h-full max-w-6xl items-center justify-between px-4 sm:px-6">
+      <div class="flex items-center gap-2.5">
+        <span id="headerAgentName" class="text-sm font-semibold tracking-tight text-white">Cherry</span>
+      </div>
 
       <div class="flex items-center gap-2">
+        <button id="openPanelBtn" type="button" class="hidden items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+          <span>Workspace</span>
+        </button>
+
         <button id="installAppBtn" type="button" class="hidden items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition">
           Install App
         </button>
@@ -77,100 +83,170 @@
     </div>
   </header>
 
-  <!-- Sticky Always-Visible Sharp Particle Orb -->
-  <div id="stickyOrbBar" class="sticky top-0 z-30 border-b border-[#27272a]/60 bg-[#09090b]/90 backdrop-blur-md py-4 transition-all duration-300">
-    <div class="mx-auto flex max-w-2xl flex-col items-center px-4 text-center">
-      <button id="orbTriggerBtn" type="button" aria-label="Toggle voice listening" class="relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
-        <canvas id="voiceOrbCanvas" width="220" height="220" class="block h-[196px] w-[196px] sm:h-[220px] sm:w-[220px] cursor-pointer select-none transition-all duration-300"></canvas>
-      </button>
-
-      <div class="mt-2 flex items-center justify-center gap-2">
-        <button id="orbNamePill" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1 text-xs font-medium text-white hover:border-zinc-600 transition">
-          <span id="orbAgentName">Cherry</span>
+  <!-- Workspace Container: Centered when idle -> Split-Screen when active -->
+  <div id="workspaceShell" class="mx-auto flex w-full max-w-6xl flex-1 flex-col lg:flex-row transition-all duration-300">
+    <!-- LEFT PANE (Always-visible Orb + Controls) -->
+    <section id="leftPane" class="mx-auto flex w-full max-w-xl flex-col items-center justify-center px-4 py-5 transition-all duration-300 lg:py-8">
+      <!-- Orb + Status -->
+      <div class="flex flex-col items-center text-center">
+        <button id="orbTriggerBtn" type="button" aria-label="Toggle voice listening" class="relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
+          <canvas id="voiceOrbCanvas" width="240" height="240" class="block h-[190px] w-[190px] sm:h-[230px] sm:w-[230px] cursor-pointer select-none transition-all duration-300"></canvas>
         </button>
 
-        <span id="orbStateBadge" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-xs text-zinc-300">
-          <span id="orbStateDot" class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
-          <span id="orbStateText">Ready</span>
-        </span>
-      </div>
-    </div>
-  </div>
+        <div class="mt-2 flex items-center justify-center gap-2">
+          <button id="orbNamePill" type="button" class="inline-flex items-center rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1 text-xs font-medium text-white hover:border-zinc-600 transition">
+            <span id="orbAgentName">Cherry</span>
+          </button>
 
-  <!-- Main Content -->
-  <main class="mx-auto max-w-2xl px-4 pb-16 pt-5">
-    <!-- Input Bar + 3 Quick Chips -->
-    <section>
-      <form id="commandForm" class="flex items-center gap-2 rounded-2xl border border-[#27272a] bg-[#18181b] p-1.5 focus-within:border-zinc-600 transition">
-        <input
-          id="commandInput"
-          type="text"
-          autocomplete="off"
-          placeholder="Ask Cherry anything..."
-          class="w-full bg-transparent px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none"
-        />
-        <button id="micBtn" type="button" aria-label="Voice input" class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+          <span id="orbStateBadge" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-xs text-zinc-300">
+            <span id="orbStateDot" class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
+            <span id="orbStateText">Ready</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Command Bar + 3 Quick Chips (sticky at bottom on mobile when panel is open) -->
+      <div id="inputDock" class="mt-5 w-full max-w-lg">
+        <!-- 3 Quick Chips -->
+        <div class="mb-3 flex flex-wrap items-center justify-center gap-2">
+          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Help me plan my exam revision and a healthy sleep schedule tonight.">
+            Exam &amp; Sleep
+          </button>
+          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="I feel stressed right now. Help me calm down and reset my focus.">
+            Stress Reset
+          </button>
+          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Build a simple daily student plan with my top priorities and reminders.">
+            Student Plan
+          </button>
+        </div>
+
+        <form id="commandForm" class="flex items-center gap-2 rounded-2xl border border-[#27272a] bg-[#18181b] p-1.5 focus-within:border-zinc-600 transition">
+          <input
+            id="commandInput"
+            type="text"
+            autocomplete="off"
+            placeholder="Ask Cherry anything..."
+            class="w-full bg-transparent px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none"
+          />
+          <button id="micBtn" type="button" aria-label="Voice input" class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="sendBtn" type="submit" class="inline-flex h-10 shrink-0 items-center rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition">
+            <span id="sendBtnText">Send</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDE PANEL (Slides in smoothly on send/chip/resource/preview) -->
+    <aside id="rightPanel" class="panel-hidden w-full border-t border-[#27272a] bg-[#09090b] lg:w-[58%] lg:border-l lg:border-t-0 flex flex-col lg:h-[calc(100vh-3.5rem)]">
+      <!-- Panel Header with Tabs + Close -->
+      <div class="flex items-center justify-between border-b border-[#27272a] px-4 py-2.5 shrink-0">
+        <div class="flex items-center gap-1" role="tablist">
+          <button type="button" class="panel-tab rounded-lg px-3 py-1.5 text-xs font-medium transition" data-tab="chat">Chat</button>
+          <button type="button" class="panel-tab rounded-lg px-3 py-1.5 text-xs font-medium transition" data-tab="resources">Resources</button>
+          <button type="button" class="panel-tab rounded-lg px-3 py-1.5 text-xs font-medium transition" data-tab="preview">Preview</button>
+        </div>
+
+        <button id="closePanelBtn" type="button" aria-label="Minimize panel" title="Minimize panel" class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[#18181b] hover:text-white transition">
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <button id="sendBtn" type="submit" class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition">
-          <span id="sendBtnText">Send</span>
-        </button>
-      </form>
-
-      <!-- 3 Quick Chips -->
-      <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
-        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Help me plan my exam revision and a healthy sleep schedule tonight.">
-          Exam &amp; Sleep
-        </button>
-        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="I feel stressed right now. Help me calm down and reset my focus.">
-          Stress Reset
-        </button>
-        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Build a simple daily student plan with my top priorities and reminders.">
-          Student Plan
-        </button>
-      </div>
-    </section>
-
-    <!-- Results Section (Auto-scrolled into view on send) -->
-    <section id="resultsSection" class="mt-6 scroll-mt-40 space-y-4">
-      <!-- User Message Bubble -->
-      <div id="userBubbleWrap" class="hidden flex justify-end">
-        <div id="userBubble" class="max-w-[85%] rounded-2xl rounded-tr-sm border border-[#27272a] bg-[#18181b] px-4 py-2.5 text-sm text-zinc-100"></div>
       </div>
 
-      <!-- Working Placeholder -->
-      <div id="workingIndicator" class="hidden items-center gap-2.5 rounded-2xl border border-[#27272a] bg-[#18181b]/70 px-4 py-3 text-xs text-zinc-400">
-        <span class="h-2 w-2 rounded-full bg-sky-400 animate-ping"></span>
-        <span id="workingText">Cherry is working...</span>
+      <!-- Scrollable Tab Content -->
+      <div id="panelScrollArea" class="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        <!-- TAB 1: CHAT -->
+        <div id="tabChat" class="space-y-4">
+          <div id="chatFeed" class="space-y-4"></div>
+
+          <!-- Thinking Placeholder -->
+          <div id="workingIndicator" class="hidden items-center gap-2.5 rounded-2xl border border-[#27272a] bg-[#18181b]/70 px-4 py-3 text-xs text-zinc-400">
+            <span class="h-2 w-2 rounded-full bg-sky-400 animate-ping"></span>
+            <span id="workingText">Cherry is thinking...</span>
+          </div>
+
+          <!-- Friendly Error Banner + Retry -->
+          <div id="statusBanner" class="hidden items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            <span id="statusBannerText"></span>
+            <button id="retryBtn" type="button" class="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1 font-medium text-rose-100 hover:bg-rose-500/30 transition">
+              Retry
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: RESOURCES -->
+        <div id="tabResources" class="hidden space-y-5">
+          <div>
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Links &amp; Study Guides</h3>
+            <div id="resourcesList" class="mt-2.5 space-y-2.5"></div>
+          </div>
+
+          <div class="border-t border-[#27272a] pt-4">
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Saved Tasks &amp; Reminders</h3>
+            <div id="panelMemoryList" class="mt-2.5 space-y-2"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: PREVIEW -->
+        <div id="tabPreview" class="hidden space-y-3">
+          <div id="previewEmpty" class="rounded-2xl border border-[#27272a] bg-[#18181b]/60 p-6 text-center text-xs text-zinc-500">
+            Tap any link or website action to preview it here.
+          </div>
+
+          <div id="previewActive" class="hidden space-y-3">
+            <!-- Sleek Preview Header -->
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#27272a] bg-[#18181b] px-3.5 py-2.5">
+              <span id="previewDomain" class="text-xs font-medium text-zinc-300 truncate"></span>
+              <div class="flex items-center gap-2">
+                <a id="previewExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition">
+                  Open in New Tab &#8599;
+                </a>
+                <button id="previewCloseBtn" type="button" class="rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white transition">
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <!-- Always-visible Website Preview Card (never blank on X-Frame-Options/CSP) -->
+            <div class="rounded-2xl border border-[#27272a] bg-[#18181b] p-4">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p id="previewCardDomain" class="text-[11px] font-medium text-sky-400 truncate"></p>
+                  <h4 id="previewCardTitle" class="mt-0.5 text-sm font-semibold text-white"></h4>
+                  <p id="previewCardReason" class="mt-1 text-xs text-zinc-400"></p>
+                </div>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <a id="previewCardOpenBtn" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-xl bg-white px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition">
+                  Open Website &#8599;
+                </a>
+                <button id="toggleIframeBtn" type="button" class="inline-flex items-center rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+                  Load Inline Preview
+                </button>
+              </div>
+            </div>
+
+            <!-- Optional Sandboxed Iframe -->
+            <div id="previewIframeWrap" class="hidden overflow-hidden rounded-2xl border border-[#27272a] bg-[#18181b]">
+              <iframe id="previewIframe" title="Website Preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" class="h-[380px] w-full bg-white"></iframe>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Friendly Error Banner + Retry -->
-      <div id="statusBanner" class="hidden items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-        <span id="statusBannerText"></span>
-        <button id="retryBtn" type="button" class="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1 font-medium text-rose-100 hover:bg-rose-500/30 transition">
-          Retry
-        </button>
+      <!-- Tiny Muted Safety Footer -->
+      <div class="border-t border-[#27272a] px-4 py-2 text-center shrink-0">
+        <p class="text-[10px] text-zinc-600">
+          Health &amp; wellness agents give daily habit support only &mdash; not medical diagnosis or treatment.
+        </p>
       </div>
-
-      <!-- Clean Reply -->
-      <div id="replyCard" class="hidden rounded-2xl border border-[#27272a] bg-[#18181b] px-4 py-3.5">
-        <p id="replyText" class="text-sm leading-relaxed text-zinc-100"></p>
-      </div>
-
-      <!-- Triggered Domain Result Cards -->
-      <div id="resultsGrid" class="space-y-3"></div>
-    </section>
-
-    <!-- Subtle Safety Footer -->
-    <footer class="mt-12 text-center">
-      <p class="text-[11px] text-zinc-600">
-        Health &amp; wellness guidance is for daily habit support only &mdash; not medical diagnosis or treatment.
-      </p>
-    </footer>
-  </main>
+    </aside>
+  </div>
 
   <!-- Minimal Settings Modal -->
   <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
@@ -185,13 +261,13 @@
       </div>
 
       <div class="mt-4 space-y-5">
-        <!-- 1. AI Name -->
+        <!-- 1. Custom AI Name -->
         <div>
           <label for="agentNameInput" class="block text-xs font-medium text-zinc-300">AI Name</label>
           <input id="agentNameInput" type="text" maxlength="24" placeholder="Cherry" class="mt-1.5 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none" />
         </div>
 
-        <!-- 2. Vibe -->
+        <!-- 2. Reply Vibe -->
         <div>
           <span class="block text-xs font-medium text-zinc-300">Vibe</span>
           <div class="mt-2 flex flex-wrap gap-2">
@@ -202,7 +278,7 @@
           </div>
         </div>
 
-        <!-- 3. Auto-Speak Voice + Saved Tasks & Reminders -->
+        <!-- 3. Auto-Speak Voice + Reset Chat & Saved Items -->
         <div class="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5">
           <span class="text-xs font-medium text-zinc-200">Auto-Speak Voice</span>
           <button id="autoSpeakToggle" type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-transparent bg-sky-500 transition-colors">
@@ -210,16 +286,12 @@
           </button>
         </div>
 
-        <div class="rounded-xl border border-[#27272a] bg-[#09090b] p-3">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-medium text-zinc-300">Saved Tasks &amp; Reminders</span>
-            <button id="resetMemoryBtn" type="button" class="text-xs font-medium text-rose-400 hover:text-rose-300 transition">Reset</button>
-          </div>
-          <ul id="savedMemoryList" class="mt-2.5 space-y-1.5 text-xs text-zinc-400 max-h-40 overflow-y-auto"></ul>
-        </div>
+        <button id="resetAllBtn" type="button" class="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 transition">
+          Reset Chat &amp; Saved Items
+        </button>
       </div>
 
-      <div class="mt-5">
+      <div class="mt-4">
         <button id="saveSettingsBtn" type="button" class="w-full rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition">
           Done
         </button>
