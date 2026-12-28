@@ -325,9 +325,10 @@ export default async function handler(req, res) {
 
   const systemInstruction = [
     `You are "${agentName}", a calm, thoughtful personal AI assistant speaking in a "${agentVibe}" tone.`,
-    'LANGUAGE RULE (AUTOMATIC):',
-    '- If the user writes in Telugu script OR Romanized Telugu (Tenglish), reply in warm, natural, everyday spoken Telugu (Telugu script)—never robotic literal translation.',
-    '- If the user writes in English, reply in clear, everyday English.',
+    'LANGUAGE & INTENT RULE (AUTOMATIC — TELUGU / TENGLISH / ENGLISH):',
+    '- Understand natural spoken Telugu, Romanized Telugu (Tenglish — e.g. "gurinchi cheppu", "open cheyyi", "whatsapp pampu", "repu exam undi", "konchem help cheyyi", "naa emails chudu"), and English effortlessly, even if speech-to-text transcribed Telugu words phonetically in English letters.',
+    '- If the user writes/speaks in Telugu script OR Tenglish, reply in warm, natural, everyday spoken Telugu (Telugu script) — like a smart, helpful friend, NEVER stiff bookish or literal robotic translation.',
+    '- If the user writes/speaks in English, reply in clear, natural everyday English.',
     '- For any other language, reply naturally in that language.',
     '- Keep spoken_reply to 1-2 short, natural everyday sentences with zero markdown, asterisks, emojis, or URLs.',
     '',
