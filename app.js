@@ -970,6 +970,12 @@ async function resolveActionsForTurn(actions, turnObj) {
 
     if (act.type === 'whatsapp_draft') {
       const message = act.message || '';
+      if (!act.recipient_name && !act.phone_hint) {
+        const url = `https://wa.me/${message ? `?text=${encodeURIComponent(message)}` : ''}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+        turnObj.launch_links.push({ label: 'WhatsApp', url });
+        continue;
+      }
       if (act.phone_hint && normalizePhoneDigits(act.phone_hint)) {
         const url = buildWhatsAppUrl(act.phone_hint, message);
         if (url) {
@@ -1590,7 +1596,7 @@ async function sendMessage(rawText) {
   el.workingIndicator.classList.add('flex');
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
 
   try {
     const historyPayload = state.history.slice(-7, -1).map((h) => ({ role: h.role, text: h.text }));

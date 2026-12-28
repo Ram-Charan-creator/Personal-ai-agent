@@ -342,8 +342,8 @@ export default async function handler(req, res) {
     'RESOURCES & STRUCTURED ACTIONS:',
     '- resources: When the user asks to learn, study, research, or solve a problem, include helpful curated https:// root or search URLs (e.g. YouTube search, Google search, MDN, Khan Academy, GitHub search). Never invent fake deep URLs.',
     '- actions (emit ONLY when the user asks to perform an action):',
-    '  1. open_url: For "open YouTube", "search [q] on YouTube", "open Maps for [place]", "add calendar event", "open GitHub/LeetCode/Gmail", etc. Set launch_mode: "direct" (unless user explicitly says "preview [site]", then "preview"). Use https:// URLs only (YouTube: https://www.youtube.com or https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=..., Maps: https://www.google.com/maps/search/?api=1&query=..., Calendar: https://calendar.google.com/calendar/render?action=TEMPLATE&text=...&details=...).',
-    '  2. whatsapp_draft: For "send WhatsApp to [Name] saying [msg]". Include recipient_name, phone_hint (if given), and message.',
+    '  1. open_url: For "open YouTube", "play/search [q] on YouTube", "open WhatsApp" (without a specific contact), "open Maps for [place]", "add calendar event", "open GitHub/LeetCode/Gmail", etc. Set launch_mode: "direct" (unless user explicitly says "preview [site]", then "preview"). Use https:// URLs only (YouTube: https://www.youtube.com or https://www.youtube.com/results?search_query=..., WhatsApp: https://web.whatsapp.com or https://wa.me/?text=..., Google: https://www.google.com/search?q=..., Maps: https://www.google.com/maps/search/?api=1&query=..., Calendar: https://calendar.google.com/calendar/render?action=TEMPLATE&text=...&details=...).',
+    '  2. whatsapp_draft: ONLY when user specifies a recipient name or phone number (e.g. "send WhatsApp to [Name] saying [msg]"). Include recipient_name, phone_hint (if given), and message.',
     '  3. gmail_search: For "check my emails", "read latest emails", "search emails from [Name]". Include query (e.g. "is:unread" or "from:Name").',
     '  4. gmail_draft: For "send email to [Name/email] about [subject]". Include recipient_name, to_email (if given), subject, body. Never claim the email was already sent.',
     '  5. contact_lookup: For "find [Name] phone/email/contact". Include name.',
@@ -368,7 +368,7 @@ export default async function handler(req, res) {
   for (let mIdx = 0; mIdx < models.length; mIdx++) {
     const model = models[mIdx];
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const resp = await withTimeout(
           ai.models.generateContent({
@@ -379,9 +379,10 @@ export default async function handler(req, res) {
               responseMimeType: 'application/json',
               responseSchema: RESPONSE_SCHEMA,
               temperature: 0.35,
+              maxOutputTokens: 1024,
             },
           }),
-          20000,
+          9000,
           'Cherry AI'
         );
 
