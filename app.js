@@ -781,7 +781,6 @@ function toggleListening() {
   state.isListening = true;
   setOrbState('listening');
   el.micBtn.classList.add('border-rose-500/60', 'text-rose-300');
-  orbEngine.startAudioAnalyser();
 
   let latestTranscript = '';
 
@@ -797,7 +796,7 @@ function toggleListening() {
     if (latestTranscript) {
       silenceTimer = setTimeout(() => {
         submitVoiceTranscript(latestTranscript);
-      }, 1500);
+      }, 1800);
     }
   };
 
@@ -806,11 +805,15 @@ function toggleListening() {
     if (latestTranscript) {
       silenceTimer = setTimeout(() => {
         submitVoiceTranscript(latestTranscript);
-      }, 650);
+      }, 900);
     }
   };
 
   recognition.onerror = (event) => {
+    if (event.error === 'no-speech' && state.isListening && !hasSubmittedVoice) {
+      // Keep waiting cleanly if user hasn't started speaking yet
+      return;
+    }
     stopListening();
     if (event.error !== 'aborted' && event.error !== 'no-speech') {
       showError('Microphone unavailable. Please type your message instead.', false);
@@ -819,6 +822,15 @@ function toggleListening() {
 
   recognition.onend = () => {
     const transcript = (latestTranscript || el.commandInput.value).trim();
+    if (state.isListening && !hasSubmittedVoice && !transcript) {
+      // Browser ended before speech arrived; restart once cleanly
+      try {
+        recognition.start();
+        return;
+      } catch {
+        // fall through to stop
+      }
+    }
     stopListening();
     if (transcript && !hasSubmittedVoice) {
       submitVoiceTranscript(transcript);
