@@ -1,9 +1,21 @@
-// Cherry — Split-Screen Personal AI & Razor-Sharp 3D Particle Orb
+import {
+  GoogleAuthExpiredError,
+  buildWhatsAppUrl,
+  connectGoogle,
+  createGestureController,
+  disconnectGoogle,
+  isGoogleConnected,
+  normalizePhoneDigits,
+  searchContacts,
+  searchGmail,
+  sendGmail,
+} from './connectors.js';
 
 const STORAGE_KEYS = {
   AGENT_NAME: 'cherry_agent_name',
   AGENT_VIBE: 'cherry_agent_vibe',
   AUTO_SPEAK: 'cherry_auto_speak',
+  GOOGLE_CLIENT_ID: 'cherry_google_client_id',
   MEMORY: 'cherry_memory',
   HISTORY: 'cherry_history',
   RESOURCES: 'cherry_resources',
@@ -25,16 +37,19 @@ const state = {
   agentName: localStorage.getItem(STORAGE_KEYS.AGENT_NAME) || 'Cherry',
   agentVibe: localStorage.getItem(STORAGE_KEYS.AGENT_VIBE) || 'Calm',
   autoSpeak: localStorage.getItem(STORAGE_KEYS.AUTO_SPEAK) !== 'false',
+  googleClientId: localStorage.getItem(STORAGE_KEYS.GOOGLE_CLIENT_ID) || '',
   memory: loadJson(STORAGE_KEYS.MEMORY, DEFAULT_MEMORY),
   history: loadJson(STORAGE_KEYS.HISTORY, []),
   resources: loadJson(STORAGE_KEYS.RESOURCES, []),
-  panelOpen: false,
-  activeTab: 'chat', // 'chat' | 'resources' | 'preview'
+  pendingActions: [], // { id, kind, label, url?, to?, subject?, body?, status: 'pending'|'done'|'cancelled' }
   previewItem: null,
-  orbState: 'idle', // 'idle' | 'listening' | 'thinking' | 'speaking'
+  activeChatTab: 'chat', // 'chat' | 'resources'
+  mobilePreviewView: 'preview', // 'chat' | 'preview'
+  orbState: 'idle',
   isSending: false,
   isListening: false,
   isSpeaking: false,
+  gesturesEnabled: false,
   lastPrompt: '',
   deferredInstallPrompt: null,
 };
@@ -43,28 +58,33 @@ const el = {
   iosTipBanner: document.getElementById('iosTipBanner'),
   dismissIosTipBtn: document.getElementById('dismissIosTipBtn'),
   installAppBtn: document.getElementById('installAppBtn'),
-  openPanelBtn: document.getElementById('openPanelBtn'),
   settingsBtn: document.getElementById('settingsBtn'),
   headerAgentName: document.getElementById('headerAgentName'),
+  gestureStatusPill: document.getElementById('gestureStatusPill'),
+  gestureStatusText: document.getElementById('gestureStatusText'),
+  mobilePreviewBar: document.getElementById('mobilePreviewBar'),
+  mobileClosePreviewBtn: document.getElementById('mobileClosePreviewBtn'),
+  workspaceShell: document.getElementById('workspaceShell'),
   leftPane: document.getElementById('leftPane'),
+  orbContainer: document.getElementById('orbContainer'),
   orbTriggerBtn: document.getElementById('orbTriggerBtn'),
   voiceOrbCanvas: document.getElementById('voiceOrbCanvas'),
   orbNamePill: document.getElementById('orbNamePill'),
   orbAgentName: document.getElementById('orbAgentName'),
   orbStateDot: document.getElementById('orbStateDot'),
   orbStateText: document.getElementById('orbStateText'),
-  inputDock: document.getElementById('inputDock'),
+  previewModeChatMount: document.getElementById('previewModeChatMount'),
   commandForm: document.getElementById('commandForm'),
+  miniOrbIndicator: document.getElementById('miniOrbIndicator'),
+  miniOrbDot: document.getElementById('miniOrbDot'),
   commandInput: document.getElementById('commandInput'),
   micBtn: document.getElementById('micBtn'),
   sendBtn: document.getElementById('sendBtn'),
   sendBtnText: document.getElementById('sendBtnText'),
-  rightPanel: document.getElementById('rightPanel'),
-  closePanelBtn: document.getElementById('closePanelBtn'),
-  panelScrollArea: document.getElementById('panelScrollArea'),
+  chatColumn: document.getElementById('chatColumn'),
+  chatScrollArea: document.getElementById('chatScrollArea'),
   tabChat: document.getElementById('tabChat'),
   tabResources: document.getElementById('tabResources'),
-  tabPreview: document.getElementById('tabPreview'),
   chatFeed: document.getElementById('chatFeed'),
   workingIndicator: document.getElementById('workingIndicator'),
   workingText: document.getElementById('workingText'),
@@ -73,11 +93,10 @@ const el = {
   retryBtn: document.getElementById('retryBtn'),
   resourcesList: document.getElementById('resourcesList'),
   panelMemoryList: document.getElementById('panelMemoryList'),
-  previewEmpty: document.getElementById('previewEmpty'),
-  previewActive: document.getElementById('previewActive'),
+  previewColumn: document.getElementById('previewColumn'),
   previewDomain: document.getElementById('previewDomain'),
   previewExternalLink: document.getElementById('previewExternalLink'),
-  previewCloseBtn: document.getElementById('previewCloseBtn'),
+  closePreviewBtn: document.getElementById('closePreviewBtn'),
   previewCardDomain: document.getElementById('previewCardDomain'),
   previewCardTitle: document.getElementById('previewCardTitle'),
   previewCardReason: document.getElementById('previewCardReason'),
@@ -85,12 +104,21 @@ const el = {
   toggleIframeBtn: document.getElementById('toggleIframeBtn'),
   previewIframeWrap: document.getElementById('previewIframeWrap'),
   previewIframe: document.getElementById('previewIframe'),
+  gesturePreviewWrap: document.getElementById('gesturePreviewWrap'),
+  gestureVideo: document.getElementById('gestureVideo'),
+  gestureFeedback: document.getElementById('gestureFeedback'),
   settingsModal: document.getElementById('settingsModal'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
   agentNameInput: document.getElementById('agentNameInput'),
   autoSpeakToggle: document.getElementById('autoSpeakToggle'),
   autoSpeakKnob: document.getElementById('autoSpeakKnob'),
+  gesturesToggle: document.getElementById('gesturesToggle'),
+  gesturesKnob: document.getElementById('gesturesKnob'),
+  googleClientIdInput: document.getElementById('googleClientIdInput'),
+  googleConnectBtn: document.getElementById('googleConnectBtn'),
+  googleConnStatus: document.getElementById('googleConnStatus'),
+  googleConnError: document.getElementById('googleConnError'),
   resetAllBtn: document.getElementById('resetAllBtn'),
 };
 
@@ -119,10 +147,18 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
-function sanitizeHttpsUrl(rawUrl) {
+function sanitizeSafeUrl(rawUrl, allowTelSms = false) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith('https://')) return null;
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return null;
+  }
+  if (allowTelSms && (lower.startsWith('tel:') || lower.startsWith('sms:'))) {
+    return trimmed;
+  }
+  if (!lower.startsWith('https://')) return null;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' ? parsed.toString() : null;
@@ -166,7 +202,7 @@ const orbEngine = (() => {
     });
   }
 
-  let cssSize = 230;
+  let cssSize = 225;
   let rotY = 0.4;
   let rotX = 0.22;
   let audioLevel = 0;
@@ -174,10 +210,14 @@ const orbEngine = (() => {
   let analyser = null;
   let micStream = null;
   let freqData = null;
+  let paused = false;
+  let rafId = null;
+  let lastTime = performance.now();
 
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
-    cssSize = Math.max(120, Math.round(rect.width || 230));
+    if (!rect.width) return;
+    cssSize = Math.max(120, Math.round(rect.width));
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const target = Math.round(cssSize * dpr);
     if (canvas.width !== target || canvas.height !== target) {
@@ -245,9 +285,11 @@ const orbEngine = (() => {
   const ORANGE = [249, 115, 22]; // #f97316
   const WHITE = [255, 255, 255];
 
-  let lastTime = performance.now();
-
   function frame(now) {
+    if (paused) {
+      rafId = null;
+      return;
+    }
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
     const t = now * 0.001;
@@ -331,7 +373,7 @@ const orbEngine = (() => {
     projected.sort((a, b) => a.z - b.z);
     ctx.globalCompositeOperation = 'lighter';
 
-    const sizeFactor = cssSize / 230;
+    const sizeFactor = cssSize / 225;
 
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       const item = projected[i];
@@ -374,109 +416,152 @@ const orbEngine = (() => {
     }
 
     ctx.globalCompositeOperation = 'source-over';
-    requestAnimationFrame(frame);
+    rafId = requestAnimationFrame(frame);
   }
 
-  requestAnimationFrame(frame);
+  function pause() {
+    paused = true;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function resume() {
+    if (!paused) {
+      resizeCanvas();
+      return;
+    }
+    paused = false;
+    lastTime = performance.now();
+    requestAnimationFrame(() => {
+      resizeCanvas();
+      if (rafId === null && !paused) {
+        rafId = requestAnimationFrame(frame);
+      }
+    });
+  }
+
+  rafId = requestAnimationFrame(frame);
 
   return {
     startAudioAnalyser,
     stopAudioAnalyser,
+    pause,
+    resume,
+    resizeCanvas,
   };
 })();
 
 // ---------------------------------------------------------------------------
-// 2. SPLIT-SCREEN PANEL & TABS
+// 2. EXACT 3-STATE LAYOUT CONTROLLER (idle | chat-with-orb | chat-and-preview)
 // ---------------------------------------------------------------------------
-function setOrbState(nextState) {
-  state.orbState = nextState;
+function updateLayout() {
+  const hasChat = state.history.length > 0 || state.isSending;
+  const isPreviewOpen = Boolean(state.previewItem);
 
-  const map = {
-    idle: { text: 'Ready', dot: 'bg-sky-400' },
-    listening: { text: 'Listening...', dot: 'bg-rose-400 animate-pulse' },
-    thinking: { text: 'Thinking...', dot: 'bg-orange-400 animate-ping' },
-    speaking: { text: 'Speaking...', dot: 'bg-emerald-400 animate-pulse' },
-  };
+  let layout = 'idle';
+  if (isPreviewOpen) {
+    layout = 'chat-and-preview';
+  } else if (hasChat) {
+    layout = 'chat-with-orb';
+  }
 
-  const cfg = map[nextState] || map.idle;
-  el.orbStateDot.className = `h-1.5 w-1.5 rounded-full ${cfg.dot}`;
-  el.orbStateText.textContent = cfg.text;
-}
+  el.workspaceShell.dataset.layout = layout;
 
-function syncIdentityUI() {
-  el.headerAgentName.textContent = state.agentName;
-  el.orbAgentName.textContent = state.agentName;
-  el.commandInput.placeholder = `Ask ${state.agentName} anything...`;
-  el.workingText.textContent = `${state.agentName} is thinking...`;
-  document.title = state.agentName;
-}
+  if (layout === 'chat-and-preview') {
+    orbEngine.pause();
+    el.miniOrbIndicator.classList.remove('hidden');
+    el.miniOrbIndicator.classList.add('inline-flex');
+    el.mobilePreviewBar.classList.remove('hidden');
+    el.mobilePreviewBar.classList.add('flex');
 
-function switchTab(tabName) {
-  state.activeTab = tabName;
-  el.tabChat.classList.toggle('hidden', tabName !== 'chat');
-  el.tabResources.classList.toggle('hidden', tabName !== 'resources');
-  el.tabPreview.classList.toggle('hidden', tabName !== 'preview');
+    // Mount chat feed inside Left Pane so Chat + Input stay together on Left
+    if (el.tabChat.parentElement !== el.previewModeChatMount) {
+      el.previewModeChatMount.appendChild(el.tabChat);
+    }
+    el.tabChat.classList.remove('hidden');
+    el.previewModeChatMount.classList.remove('hidden');
 
-  document.querySelectorAll('.panel-tab').forEach((btn) => {
-    const active = btn.dataset.tab === tabName;
-    btn.className = active
-      ? 'panel-tab rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white transition'
-      : 'panel-tab rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition';
-  });
-}
+    // Mobile (< lg) switcher between Chat and Preview
+    const isDesktop = window.innerWidth >= 1024;
+    if (!isDesktop) {
+      el.leftPane.classList.toggle('hidden', state.mobilePreviewView !== 'chat');
+      el.previewColumn.classList.toggle('hidden', state.mobilePreviewView !== 'preview');
+    } else {
+      el.leftPane.classList.remove('hidden');
+      el.previewColumn.classList.remove('hidden');
+    }
 
-function openPanel(tab = 'chat') {
-  state.panelOpen = true;
-  el.rightPanel.classList.remove('panel-hidden');
-  el.openPanelBtn.classList.add('hidden');
-  el.openPanelBtn.classList.remove('inline-flex');
+    document.querySelectorAll('.mobile-view-btn').forEach((btn) => {
+      const active = btn.dataset.view === state.mobilePreviewView;
+      btn.className = active
+        ? 'mobile-view-btn rounded-lg bg-[#18181b] px-3 py-1 text-xs font-semibold text-white'
+        : 'mobile-view-btn rounded-lg px-3 py-1 text-xs font-medium text-zinc-400';
+    });
+  } else {
+    el.miniOrbIndicator.classList.add('hidden');
+    el.miniOrbIndicator.classList.remove('inline-flex');
+    el.mobilePreviewBar.classList.add('hidden');
+    el.mobilePreviewBar.classList.remove('flex');
+    el.leftPane.classList.remove('hidden');
+    el.previewColumn.classList.remove('hidden');
 
-  // Smoothly transition Left Pane to 42% sticky desktop pane while keeping orb visible as-is
-  el.leftPane.className =
-    'flex w-full flex-col items-center justify-between px-4 py-4 lg:w-[42%] lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:py-6 transition-all duration-300';
-  el.inputDock.className = 'mt-4 w-full max-w-md sticky bottom-2 z-20 lg:static';
+    // Restore tabChat back inside chatScrollArea
+    if (el.tabChat.parentElement !== el.chatScrollArea) {
+      el.chatScrollArea.insertBefore(el.tabChat, el.tabResources);
+    }
+    el.previewModeChatMount.classList.add('hidden');
+    switchChatTab(state.activeChatTab);
 
-  switchTab(tab);
-}
-
-function closePanel() {
-  state.panelOpen = false;
-  el.rightPanel.classList.add('panel-hidden');
-  el.leftPane.className =
-    'mx-auto flex w-full max-w-xl flex-col items-center justify-center px-4 py-5 transition-all duration-300 lg:py-8';
-  el.inputDock.className = 'mt-5 w-full max-w-lg';
-
-  if (state.history.length > 0 || state.resources.length > 0 || state.previewItem) {
-    el.openPanelBtn.classList.remove('hidden');
-    el.openPanelBtn.classList.add('inline-flex');
+    orbEngine.resume();
   }
 }
 
-document.querySelectorAll('.panel-tab').forEach((btn) => {
-  btn.addEventListener('click', () => switchTab(btn.dataset.tab || 'chat'));
+function switchChatTab(tabName) {
+  state.activeChatTab = tabName;
+  el.tabChat.classList.toggle('hidden', tabName !== 'chat');
+  el.tabResources.classList.toggle('hidden', tabName !== 'resources');
+
+  document.querySelectorAll('.chat-tab').forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.className = active
+      ? 'chat-tab rounded-lg bg-[#18181b] px-3 py-1.5 text-xs font-semibold text-white transition'
+      : 'chat-tab rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition';
+  });
+}
+
+document.querySelectorAll('.chat-tab').forEach((btn) => {
+  btn.addEventListener('click', () => switchChatTab(btn.dataset.tab || 'chat'));
 });
 
-el.closePanelBtn.addEventListener('click', closePanel);
-el.openPanelBtn.addEventListener('click', () => openPanel(state.activeTab || 'chat'));
+document.querySelectorAll('.mobile-view-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.mobilePreviewView = btn.dataset.view || 'preview';
+    updateLayout();
+  });
+});
+
+window.addEventListener('resize', () => {
+  if (state.previewItem) updateLayout();
+});
 
 // ---------------------------------------------------------------------------
-// 3. PREVIEW TAB
+// 3. PREVIEW PANEL
 // ---------------------------------------------------------------------------
 function openPreview(item) {
-  const safeUrl = sanitizeHttpsUrl(item?.url);
+  const safeUrl = sanitizeSafeUrl(item?.url, false);
   if (!safeUrl) return;
 
   const domain = getDomain(safeUrl);
   state.previewItem = {
     title: item.title || item.label || domain,
     url: safeUrl,
-    reason: item.note || 'Opened from Cherry workspace',
-    embedHint: Boolean(item.embed_hint),
+    reason: item.note || 'Opened from Cherry',
     domain,
   };
+  state.mobilePreviewView = 'preview';
 
-  el.previewEmpty.classList.add('hidden');
-  el.previewActive.classList.remove('hidden');
   el.previewDomain.textContent = domain;
   el.previewCardDomain.textContent = domain;
   el.previewCardTitle.textContent = state.previewItem.title;
@@ -484,19 +569,22 @@ function openPreview(item) {
   el.previewExternalLink.href = safeUrl;
   el.previewCardOpenBtn.href = safeUrl;
 
-  // Reset iframe unless embed_hint is true
   el.previewIframeWrap.classList.add('hidden');
   el.previewIframe.src = 'about:blank';
   el.toggleIframeBtn.textContent = 'Load Inline Preview';
 
-  if (state.previewItem.embedHint) {
-    el.previewIframeWrap.classList.remove('hidden');
-    el.previewIframe.src = safeUrl;
-    el.toggleIframeBtn.textContent = 'Hide Inline Preview';
-  }
-
-  openPanel('preview');
+  updateLayout();
 }
+
+function closePreview() {
+  state.previewItem = null;
+  el.previewIframe.src = 'about:blank';
+  el.previewIframeWrap.classList.add('hidden');
+  updateLayout();
+}
+
+el.closePreviewBtn.addEventListener('click', closePreview);
+el.mobileClosePreviewBtn.addEventListener('click', closePreview);
 
 el.toggleIframeBtn.addEventListener('click', () => {
   if (!state.previewItem) return;
@@ -512,17 +600,35 @@ el.toggleIframeBtn.addEventListener('click', () => {
   }
 });
 
-el.previewCloseBtn.addEventListener('click', () => {
-  state.previewItem = null;
-  el.previewIframe.src = 'about:blank';
-  el.previewIframeWrap.classList.add('hidden');
-  el.previewActive.classList.add('hidden');
-  el.previewEmpty.classList.remove('hidden');
-  switchTab('chat');
-});
+// ---------------------------------------------------------------------------
+// 4. ORB STATE & IDENTITY UI
+// ---------------------------------------------------------------------------
+function setOrbState(nextState) {
+  state.orbState = nextState;
+
+  const map = {
+    idle: { text: 'Ready', dot: 'bg-sky-400' },
+    listening: { text: 'Listening...', dot: 'bg-rose-400 animate-pulse' },
+    thinking: { text: 'Thinking...', dot: 'bg-orange-400 animate-ping' },
+    speaking: { text: 'Speaking...', dot: 'bg-emerald-400 animate-pulse' },
+  };
+
+  const cfg = map[nextState] || map.idle;
+  el.orbStateDot.className = `h-1.5 w-1.5 rounded-full ${cfg.dot}`;
+  el.orbStateText.textContent = cfg.text;
+  el.miniOrbDot.className = `h-2.5 w-2.5 rounded-full ${cfg.dot}`;
+}
+
+function syncIdentityUI() {
+  el.headerAgentName.textContent = state.agentName;
+  el.orbAgentName.textContent = state.agentName;
+  el.commandInput.placeholder = `Ask ${state.agentName} anything...`;
+  el.workingText.textContent = `${state.agentName} is thinking...`;
+  document.title = state.agentName;
+}
 
 // ---------------------------------------------------------------------------
-// 4. CALM AUTOMATIC VOICE PLAYBACK
+// 5. CALM AUTOMATIC VOICE PLAYBACK
 // ---------------------------------------------------------------------------
 function cleanForSpeech(text) {
   return String(text || '')
@@ -606,7 +712,7 @@ if ('speechSynthesis' in window) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. HANDS-FREE VOICE AUTO-DETECT, AUTO-STOP & AUTO-SEND
+// 6. HANDS-FREE VOICE AUTO-DETECT, AUTO-STOP & AUTO-SEND
 // ---------------------------------------------------------------------------
 const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
@@ -660,7 +766,6 @@ function toggleListening() {
   hideError();
 
   if (!SpeechRecognitionCtor) {
-    openPanel('chat');
     showError('Voice input is not supported in this browser. Type your message instead.', false);
     el.commandInput.focus();
     return;
@@ -688,7 +793,6 @@ function toggleListening() {
     latestTranscript = combined.trim();
     el.commandInput.value = latestTranscript;
 
-    // 1.5s silence debounce after last speech result
     clearSilenceTimer();
     if (latestTranscript) {
       silenceTimer = setTimeout(() => {
@@ -709,7 +813,6 @@ function toggleListening() {
   recognition.onerror = (event) => {
     stopListening();
     if (event.error !== 'aborted' && event.error !== 'no-speech') {
-      openPanel('chat');
       showError('Microphone unavailable. Please type your message instead.', false);
     }
   };
@@ -726,7 +829,6 @@ function toggleListening() {
     recognition.start();
   } catch {
     stopListening();
-    openPanel('chat');
     showError('Could not start microphone. Please type your message instead.', false);
   }
 }
@@ -735,7 +837,255 @@ el.orbTriggerBtn.addEventListener('click', toggleListening);
 el.micBtn.addEventListener('click', toggleListening);
 
 // ---------------------------------------------------------------------------
-// 6. CHAT, RESOURCES & UNIFIED SEND MESSAGE
+// 7. ACTION EXECUTOR (OPEN URL, CONTACTS, GMAIL, WHATSAPP, CALL/SMS)
+// ---------------------------------------------------------------------------
+function createPendingId() {
+  return `pa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+async function resolveActionsForTurn(actions, turnObj) {
+  if (!Array.isArray(actions) || actions.length === 0) return;
+
+  for (const act of actions) {
+    if (act.type === 'open_url') {
+      const safeUrl = sanitizeSafeUrl(act.url, true);
+      if (!safeUrl) continue;
+
+      if (act.launch_mode === 'preview' && safeUrl.startsWith('https://')) {
+        openPreview({ title: act.label, url: safeUrl, note: 'Preview requested' });
+      } else {
+        // Direct launch: open new tab + keep 1-tap backup card in Chat
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      }
+
+      turnObj.launch_links.push({ label: act.label || 'Website', url: safeUrl });
+      continue;
+    }
+
+    if (act.type === 'gmail_search') {
+      if (!isGoogleConnected()) {
+        turnObj.auth_prompt = 'Connect Google to search and read your Gmail.';
+        continue;
+      }
+      try {
+        const emails = await searchGmail(act.query || '');
+        turnObj.emails.push(...emails);
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) {
+          turnObj.auth_prompt = err.message;
+        } else {
+          turnObj.action_notes.push(err.message);
+        }
+      }
+      continue;
+    }
+
+    if (act.type === 'contact_lookup') {
+      if (!isGoogleConnected()) {
+        turnObj.auth_prompt = 'Connect Google to look up contacts.';
+        continue;
+      }
+      try {
+        const contacts = await searchContacts(act.name);
+        turnObj.contacts.push(...contacts);
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) {
+          turnObj.auth_prompt = err.message;
+        } else {
+          turnObj.action_notes.push(err.message);
+        }
+      }
+      continue;
+    }
+
+    if (act.type === 'whatsapp_draft') {
+      const message = act.message || '';
+      if (act.phone_hint && normalizePhoneDigits(act.phone_hint)) {
+        const url = buildWhatsAppUrl(act.phone_hint, message);
+        if (url) {
+          const pending = {
+            id: createPendingId(),
+            kind: 'whatsapp',
+            label: `WhatsApp ${act.recipient_name || act.phone_hint}`,
+            to: act.phone_hint,
+            body: message,
+            url,
+            status: 'pending',
+          };
+          state.pendingActions.push(pending);
+          turnObj.pending_ids.push(pending.id);
+        }
+      } else if (isGoogleConnected() && act.recipient_name) {
+        try {
+          const matches = await searchContacts(act.recipient_name);
+          const withPhones = matches.filter((c) => c.phones.length > 0);
+          if (withPhones.length === 1) {
+            const phone = withPhones[0].phones[0];
+            const url = buildWhatsAppUrl(phone, message);
+            const pending = {
+              id: createPendingId(),
+              kind: 'whatsapp',
+              label: `WhatsApp ${withPhones[0].name}`,
+              to: phone,
+              body: message,
+              url,
+              status: 'pending',
+            };
+            state.pendingActions.push(pending);
+            turnObj.pending_ids.push(pending.id);
+          } else if (withPhones.length > 1) {
+            turnObj.contact_choices.push({
+              kind: 'whatsapp',
+              message,
+              contacts: withPhones,
+            });
+          } else {
+            turnObj.action_notes.push(`No phone number found for "${act.recipient_name}" in Google Contacts.`);
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) turnObj.auth_prompt = err.message;
+          else turnObj.action_notes.push(err.message);
+        }
+      } else if (!isGoogleConnected()) {
+        turnObj.auth_prompt = 'Connect Google to resolve contact phone numbers for WhatsApp.';
+      }
+      continue;
+    }
+
+    if (act.type === 'gmail_draft') {
+      let toEmail = (act.to_email || '').trim();
+      if (!toEmail && isGoogleConnected() && act.recipient_name) {
+        try {
+          const matches = await searchContacts(act.recipient_name);
+          const withEmails = matches.filter((c) => c.emails.length > 0);
+          if (withEmails.length === 1) {
+            toEmail = withEmails[0].emails[0];
+          } else if (withEmails.length > 1) {
+            turnObj.contact_choices.push({
+              kind: 'gmail',
+              subject: act.subject || '',
+              body: act.body || '',
+              contacts: withEmails,
+            });
+            continue;
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) {
+            turnObj.auth_prompt = err.message;
+            continue;
+          }
+        }
+      }
+
+      if (!toEmail && !isGoogleConnected()) {
+        turnObj.auth_prompt = 'Connect Google to look up recipient emails and send via Gmail.';
+        continue;
+      }
+
+      const pending = {
+        id: createPendingId(),
+        kind: 'gmail',
+        label: `Email ${act.recipient_name || toEmail}`,
+        to: toEmail,
+        subject: act.subject || '(No Subject)',
+        body: act.body || '',
+        status: 'pending',
+      };
+      state.pendingActions.push(pending);
+      turnObj.pending_ids.push(pending.id);
+      continue;
+    }
+
+    if (act.type === 'call_or_sms') {
+      if (!isGoogleConnected()) {
+        turnObj.auth_prompt = 'Connect Google Contacts to look up phone numbers.';
+        continue;
+      }
+      try {
+        const matches = await searchContacts(act.recipient_name);
+        const withPhones = matches.filter((c) => c.phones.length > 0);
+        if (withPhones.length === 1) {
+          const digits = normalizePhoneDigits(withPhones[0].phones[0]);
+          const url =
+            act.mode === 'sms'
+              ? `sms:${digits}${act.message ? `?body=${encodeURIComponent(act.message)}` : ''}`
+              : `tel:${digits}`;
+          const pending = {
+            id: createPendingId(),
+            kind: act.mode,
+            label: `${act.mode === 'sms' ? 'SMS' : 'Call'} ${withPhones[0].name}`,
+            to: withPhones[0].phones[0],
+            body: act.message || '',
+            url,
+            status: 'pending',
+          };
+          state.pendingActions.push(pending);
+          turnObj.pending_ids.push(pending.id);
+        } else if (withPhones.length > 1) {
+          turnObj.contact_choices.push({
+            kind: act.mode,
+            message: act.message || '',
+            contacts: withPhones,
+          });
+        } else {
+          turnObj.action_notes.push(`No phone number found for "${act.recipient_name}".`);
+        }
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) turnObj.auth_prompt = err.message;
+        else turnObj.action_notes.push(err.message);
+      }
+    }
+  }
+}
+
+async function executePendingAction(actionId) {
+  const item = state.pendingActions.find((p) => p.id === actionId);
+  if (!item || item.status !== 'pending') return;
+
+  if (item.kind === 'gmail') {
+    if (!item.to) {
+      showError('Missing recipient email address.', false);
+      return;
+    }
+    try {
+      item.status = 'sending';
+      renderChatFeed();
+      await sendGmail({ to: item.to, subject: item.subject, body: item.body });
+      item.status = 'done';
+      renderChatFeed();
+    } catch (err) {
+      item.status = 'pending';
+      renderChatFeed();
+      showError(err.message || 'Failed to send email.', false);
+    }
+    return;
+  }
+
+  if (item.url) {
+    window.open(item.url, '_blank', 'noopener,noreferrer');
+    item.status = 'done';
+    renderChatFeed();
+  }
+}
+
+function cancelPendingAction(actionId) {
+  const item = state.pendingActions.find((p) => p.id === actionId);
+  if (!item) return;
+  item.status = 'cancelled';
+  renderChatFeed();
+}
+
+function confirmLatestPendingAction() {
+  const pending = [...state.pendingActions].reverse().find((p) => p.status === 'pending');
+  if (pending) {
+    executePendingAction(pending.id);
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// 8. CHAT & RESOURCES RENDERING
 // ---------------------------------------------------------------------------
 function showError(msg, canRetry = true) {
   el.statusBannerText.textContent = msg;
@@ -795,24 +1145,142 @@ function renderChatFeed() {
             </div>`
           : '';
 
-      const actionsHtml =
-        Array.isArray(turn.actions) && turn.actions.length > 0
+      const launchLinksHtml =
+        Array.isArray(turn.launch_links) && turn.launch_links.length > 0
           ? `<div class="mt-2.5 flex flex-wrap gap-2">
-              ${turn.actions
+              ${turn.launch_links
                 .map(
-                  (a, aIdx) => `
-                <div class="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-1">
-                  <a href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition">
-                    Open ${escapeHtml(a.label)} &#8599;
+                  (lnk, lIdx) => `
+                <div class="inline-flex items-center gap-1 rounded-xl border border-[#27272a] bg-[#09090b] p-1">
+                  <a href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-white px-3 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition">
+                    Open ${escapeHtml(lnk.label)} &#8599;
                   </a>
-                  <button type="button" class="preview-action-btn rounded-lg px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 transition" data-turn="${turnIdx}" data-action="${aIdx}">
-                    Preview
-                  </button>
-                </div>
-              `
+                  ${
+                    lnk.url.startsWith('https://')
+                      ? `<button type="button" class="preview-launch-btn rounded-lg px-2 py-1 text-[11px] text-zinc-300 hover:text-white transition" data-turn="${turnIdx}" data-link="${lIdx}">Preview</button>`
+                      : ''
+                  }
+                </div>`
                 )
                 .join('')}
             </div>`
+          : '';
+
+      const emailsHtml =
+        Array.isArray(turn.emails) && turn.emails.length > 0
+          ? `<div class="mt-2.5 space-y-2">
+              ${turn.emails
+                .map(
+                  (em) => `
+                <div class="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs">
+                  <p class="font-semibold text-white">${escapeHtml(em.subject)}</p>
+                  <p class="mt-0.5 text-[11px] text-sky-400">${escapeHtml(em.from)}</p>
+                  <p class="mt-1 text-zinc-400">${escapeHtml(em.snippet)}</p>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      const contactsHtml =
+        Array.isArray(turn.contacts) && turn.contacts.length > 0
+          ? `<div class="mt-2.5 space-y-2">
+              ${turn.contacts
+                .map(
+                  (c) => `
+                <div class="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs">
+                  <p class="font-semibold text-white">${escapeHtml(c.name)}</p>
+                  ${c.phones.length ? `<p class="mt-0.5 text-zinc-300">Phone: ${escapeHtml(c.phones.join(', '))}</p>` : ''}
+                  ${c.emails.length ? `<p class="mt-0.5 text-zinc-300">Email: ${escapeHtml(c.emails.join(', '))}</p>` : ''}
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      const choicesHtml =
+        Array.isArray(turn.contact_choices) && turn.contact_choices.length > 0
+          ? `<div class="mt-2.5 space-y-2">
+              ${turn.contact_choices
+                .map(
+                  (grp, gIdx) => `
+                <div class="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs">
+                  <p class="text-zinc-400 mb-2">Multiple contacts matched — pick one:</p>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${grp.contacts
+                      .map(
+                        (c, cIdx) => `
+                      <button type="button" class="pick-contact-btn rounded-lg border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-[11px] text-zinc-200 hover:border-sky-500 transition" data-turn="${turnIdx}" data-group="${gIdx}" data-contact="${cIdx}">
+                        ${escapeHtml(c.name)} (${escapeHtml(grp.kind === 'gmail' ? c.emails[0] : c.phones[0])})
+                      </button>`
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      const pendingHtml =
+        Array.isArray(turn.pending_ids) && turn.pending_ids.length > 0
+          ? `<div class="mt-2.5 space-y-2">
+              ${turn.pending_ids
+                .map((pid) => {
+                  const p = state.pendingActions.find((x) => x.id === pid);
+                  if (!p) return '';
+                  const badge =
+                    p.status === 'done'
+                      ? '<span class="text-[10px] font-medium text-emerald-400">Completed</span>'
+                      : p.status === 'cancelled'
+                        ? '<span class="text-[10px] font-medium text-zinc-500">Cancelled</span>'
+                        : p.status === 'sending'
+                          ? '<span class="text-[10px] font-medium text-sky-400">Sending...</span>'
+                          : '<span class="text-[10px] font-medium text-amber-300">Needs Approval</span>';
+
+                  const actionLabel =
+                    p.kind === 'gmail'
+                      ? 'Send Email'
+                      : p.kind === 'whatsapp'
+                        ? 'Open WhatsApp ↗'
+                        : p.kind === 'sms'
+                          ? 'Send SMS ↗'
+                          : 'Call ↗';
+
+                  return `
+                    <div class="rounded-xl border border-amber-500/30 bg-[#09090b] p-3 text-xs space-y-1.5">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-semibold text-white">${escapeHtml(p.label)}</span>
+                        ${badge}
+                      </div>
+                      ${p.to ? `<p class="text-[11px] text-zinc-400">To: ${escapeHtml(p.to)}</p>` : ''}
+                      ${p.subject ? `<p class="text-[11px] text-zinc-300">Subject: ${escapeHtml(p.subject)}</p>` : ''}
+                      ${p.body ? `<p class="text-zinc-300 whitespace-pre-wrap">${escapeHtml(p.body)}</p>` : ''}
+                      ${
+                        p.status === 'pending'
+                          ? `<div class="pt-1 flex items-center gap-2">
+                              <button type="button" class="confirm-pending-btn rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition" data-pending-id="${escapeHtml(p.id)}">${actionLabel}</button>
+                              <button type="button" class="cancel-pending-btn rounded-lg border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-[11px] text-zinc-300 hover:text-white transition" data-pending-id="${escapeHtml(p.id)}">Cancel</button>
+                            </div>`
+                          : ''
+                      }
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>`
+          : '';
+
+      const authPromptHtml = turn.auth_prompt
+        ? `<div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+            <span>${escapeHtml(turn.auth_prompt)}</span>
+            <button type="button" class="inline-google-connect shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition">Connect Google</button>
+          </div>`
+        : '';
+
+      const notesHtml =
+        Array.isArray(turn.action_notes) && turn.action_notes.length > 0
+          ? `<p class="mt-2 text-[11px] text-zinc-400">${turn.action_notes.map(escapeHtml).join(' · ')}</p>`
           : '';
 
       const resourcesHtml =
@@ -824,8 +1292,7 @@ function renderChatFeed() {
                 <button type="button" class="preview-resource-btn inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-turn="${turnIdx}" data-resource="${rIdx}">
                   <span class="h-1.5 w-1.5 rounded-full bg-orange-400"></span>
                   <span>${escapeHtml(r.title)}</span>
-                </button>
-              `
+                </button>`
                 )
                 .join('')}
             </div>`
@@ -835,22 +1302,29 @@ function renderChatFeed() {
         <div class="rounded-2xl border border-[#27272a] bg-[#18181b] px-4 py-3.5">
           <p class="text-sm leading-relaxed text-zinc-100">${escapeHtml(turn.text)}</p>
           ${cardsHtml}
-          ${actionsHtml}
+          ${launchLinksHtml}
+          ${emailsHtml}
+          ${contactsHtml}
+          ${choicesHtml}
+          ${pendingHtml}
+          ${authPromptHtml}
+          ${notesHtml}
           ${resourcesHtml}
         </div>
       `;
     })
     .join('');
 
-  el.panelScrollArea.scrollTop = el.panelScrollArea.scrollHeight;
+  el.chatScrollArea.scrollTop = el.chatScrollArea.scrollHeight;
+  el.previewModeChatMount.scrollTop = el.previewModeChatMount.scrollHeight;
 }
 
 el.chatFeed.addEventListener('click', (e) => {
-  const actionBtn = e.target.closest('.preview-action-btn');
-  if (actionBtn) {
-    const turn = state.history[Number(actionBtn.dataset.turn)];
-    const action = turn?.actions?.[Number(actionBtn.dataset.action)];
-    if (action) openPreview({ title: action.label, url: action.url, note: 'Website action', embed_hint: action.embed_hint });
+  const launchPreview = e.target.closest('.preview-launch-btn');
+  if (launchPreview) {
+    const turn = state.history[Number(launchPreview.dataset.turn)];
+    const lnk = turn?.launch_links?.[Number(launchPreview.dataset.link)];
+    if (lnk) openPreview({ title: lnk.label, url: lnk.url, note: 'Website preview' });
     return;
   }
 
@@ -859,6 +1333,76 @@ el.chatFeed.addEventListener('click', (e) => {
     const turn = state.history[Number(resBtn.dataset.turn)];
     const resource = turn?.resources?.[Number(resBtn.dataset.resource)];
     if (resource) openPreview(resource);
+    return;
+  }
+
+  const confirmBtn = e.target.closest('.confirm-pending-btn');
+  if (confirmBtn) {
+    executePendingAction(confirmBtn.dataset.pendingId);
+    return;
+  }
+
+  const cancelBtn = e.target.closest('.cancel-pending-btn');
+  if (cancelBtn) {
+    cancelPendingAction(cancelBtn.dataset.pendingId);
+    return;
+  }
+
+  const googleBtn = e.target.closest('.inline-google-connect');
+  if (googleBtn) {
+    handleGoogleConnect();
+    return;
+  }
+
+  const pickBtn = e.target.closest('.pick-contact-btn');
+  if (pickBtn) {
+    const turn = state.history[Number(pickBtn.dataset.turn)];
+    const grp = turn?.contact_choices?.[Number(pickBtn.dataset.group)];
+    const contact = grp?.contacts?.[Number(pickBtn.dataset.contact)];
+    if (!grp || !contact) return;
+
+    let pending = null;
+    if (grp.kind === 'gmail') {
+      pending = {
+        id: createPendingId(),
+        kind: 'gmail',
+        label: `Email ${contact.name}`,
+        to: contact.emails[0],
+        subject: grp.subject || '(No Subject)',
+        body: grp.body || '',
+        status: 'pending',
+      };
+    } else if (grp.kind === 'whatsapp') {
+      const phone = contact.phones[0];
+      pending = {
+        id: createPendingId(),
+        kind: 'whatsapp',
+        label: `WhatsApp ${contact.name}`,
+        to: phone,
+        body: grp.message || '',
+        url: buildWhatsAppUrl(phone, grp.message || ''),
+        status: 'pending',
+      };
+    } else {
+      const digits = normalizePhoneDigits(contact.phones[0]);
+      pending = {
+        id: createPendingId(),
+        kind: grp.kind,
+        label: `${grp.kind === 'sms' ? 'SMS' : 'Call'} ${contact.name}`,
+        to: contact.phones[0],
+        body: grp.message || '',
+        url: grp.kind === 'sms' ? `sms:${digits}?body=${encodeURIComponent(grp.message || '')}` : `tel:${digits}`,
+        status: 'pending',
+      };
+    }
+
+    if (pending) {
+      state.pendingActions.push(pending);
+      turn.pending_ids = turn.pending_ids || [];
+      turn.pending_ids.push(pending.id);
+      turn.contact_choices.splice(Number(pickBtn.dataset.group), 1);
+      renderChatFeed();
+    }
   }
 });
 
@@ -880,8 +1424,7 @@ function renderResourcesTab() {
           <button type="button" class="res-tab-preview rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white transition" data-idx="${state.resources.length - 1 - idx}">Preview</button>
           <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition">&#8599;</a>
         </div>
-      </div>
-    `
+      </div>`
       )
       .join('');
   }
@@ -967,18 +1510,14 @@ async function sendMessage(rawText) {
   el.sendBtnText.textContent = '...';
   setOrbState('thinking');
 
-  // Open split-screen right panel immediately while keeping orb visible as-is
-  openPanel('chat');
-
-  // Append user bubble immediately
   state.history.push({ role: 'user', text });
   if (state.history.length > 12) state.history = state.history.slice(-12);
   renderChatFeed();
+  updateLayout();
 
   el.workingText.textContent = `${state.agentName} is thinking...`;
   el.workingIndicator.classList.remove('hidden');
   el.workingIndicator.classList.add('flex');
-  el.panelScrollArea.scrollTop = el.panelScrollArea.scrollHeight;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 25000);
@@ -1007,39 +1546,31 @@ async function sendMessage(rawText) {
     el.workingIndicator.classList.add('hidden');
     el.workingIndicator.classList.remove('flex');
 
-    const safeActions = Array.isArray(data.actions)
-      ? data.actions.filter((a) => sanitizeHttpsUrl(a?.url))
-      : [];
     const safeResources = Array.isArray(data.resources)
-      ? data.resources.filter((r) => sanitizeHttpsUrl(r?.url))
+      ? data.resources.filter((r) => sanitizeSafeUrl(r?.url, false))
       : [];
 
-    state.history.push({
+    const assistantTurn = {
       role: 'assistant',
       text: data.reply || data.spoken_reply || 'Done.',
       domain_cards: Array.isArray(data.domain_cards) ? data.domain_cards : [],
       resources: safeResources,
-      actions: safeActions,
-    });
+      launch_links: [],
+      emails: [],
+      contacts: [],
+      contact_choices: [],
+      pending_ids: [],
+      action_notes: [],
+      auth_prompt: '',
+    };
+
+    await resolveActionsForTurn(data.actions, assistantTurn);
+
+    state.history.push(assistantTurn);
     if (state.history.length > 12) state.history = state.history.slice(-12);
 
     mergeUpdates({ ...data, resources: safeResources });
     renderChatFeed();
-
-    // Handle website actions: route to Preview tab + attempt auto_open once if flagged
-    if (safeActions.length > 0) {
-      const firstAction = safeActions[0];
-      if (firstAction.auto_open) {
-        window.open(firstAction.url, '_blank', 'noopener,noreferrer');
-      }
-      openPreview({
-        title: firstAction.label,
-        url: firstAction.url,
-        note: 'Opened from Cherry command',
-        embed_hint: firstAction.embed_hint,
-      });
-    }
-
     speakText(data.spoken_reply || data.reply);
   } catch (err) {
     el.workingIndicator.classList.add('hidden');
@@ -1056,6 +1587,7 @@ async function sendMessage(rawText) {
     state.isSending = false;
     el.sendBtn.disabled = false;
     el.sendBtnText.textContent = 'Send';
+    updateLayout();
   }
 }
 
@@ -1077,7 +1609,7 @@ el.retryBtn.addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. MINIMAL SETTINGS MODAL
+// 9. SETTINGS, GOOGLE OAUTH & HAND GESTURES
 // ---------------------------------------------------------------------------
 function updateVibeChips(selected) {
   document.querySelectorAll('.vibe-chip').forEach((btn) => {
@@ -1088,18 +1620,110 @@ function updateVibeChips(selected) {
   });
 }
 
-function updateAutoSpeakToggleUI() {
-  el.autoSpeakToggle.setAttribute('aria-checked', String(state.autoSpeak));
-  el.autoSpeakToggle.classList.toggle('bg-sky-500', state.autoSpeak);
-  el.autoSpeakToggle.classList.toggle('bg-zinc-700', !state.autoSpeak);
-  el.autoSpeakKnob.classList.toggle('translate-x-4', state.autoSpeak);
-  el.autoSpeakKnob.classList.toggle('translate-x-0.5', !state.autoSpeak);
+function updateToggleUI(btn, knob, on) {
+  btn.setAttribute('aria-checked', String(on));
+  btn.classList.toggle('bg-sky-500', on);
+  btn.classList.toggle('bg-zinc-700', !on);
+  knob.classList.toggle('translate-x-4', on);
+  knob.classList.toggle('translate-x-0.5', !on);
 }
+
+function syncGoogleUI() {
+  const connected = isGoogleConnected();
+  el.googleConnStatus.textContent = connected ? 'Connected' : 'Not connected';
+  el.googleConnStatus.className = connected ? 'text-[11px] text-emerald-400' : 'text-[11px] text-zinc-500';
+  el.googleConnectBtn.textContent = connected ? 'Disconnect' : 'Connect Google';
+  el.googleClientIdInput.value = state.googleClientId;
+}
+
+async function handleGoogleConnect() {
+  el.googleConnError.classList.add('hidden');
+  if (isGoogleConnected()) {
+    disconnectGoogle();
+    syncGoogleUI();
+    return;
+  }
+  const clientId = el.googleClientIdInput.value.trim() || state.googleClientId;
+  if (!clientId) {
+    openSettingsModal();
+    el.googleConnError.textContent = 'Paste your Google OAuth Client ID first.';
+    el.googleConnError.classList.remove('hidden');
+    return;
+  }
+  state.googleClientId = clientId;
+  localStorage.setItem(STORAGE_KEYS.GOOGLE_CLIENT_ID, clientId);
+  try {
+    el.googleConnectBtn.disabled = true;
+    await connectGoogle(clientId);
+    syncGoogleUI();
+  } catch (err) {
+    el.googleConnError.textContent = err.message || 'Google connection failed.';
+    el.googleConnError.classList.remove('hidden');
+  } finally {
+    el.googleConnectBtn.disabled = false;
+  }
+}
+
+el.googleConnectBtn.addEventListener('click', handleGoogleConnect);
+el.googleClientIdInput.addEventListener('input', () => {
+  state.googleClientId = el.googleClientIdInput.value.trim();
+  localStorage.setItem(STORAGE_KEYS.GOOGLE_CLIENT_ID, state.googleClientId);
+});
+
+const gestureCtrl = createGestureController({
+  videoEl: el.gestureVideo,
+  onStatus: (statusText) => {
+    el.gestureStatusText.textContent = statusText;
+    el.gestureFeedback.textContent = statusText;
+  },
+  onGesture: (gesture) => {
+    el.gestureFeedback.textContent = `Detected: ${gesture}`;
+    if (gesture === 'Pinch') {
+      toggleListening();
+    } else if (gesture === 'Open_Palm') {
+      stopSpeaking();
+      stopListening();
+    } else if (gesture === 'Thumb_Up') {
+      confirmLatestPendingAction();
+    }
+  },
+});
+
+el.gesturesToggle.addEventListener('click', async () => {
+  if (state.gesturesEnabled) {
+    gestureCtrl.stop();
+    state.gesturesEnabled = false;
+    el.gesturePreviewWrap.classList.add('hidden');
+    el.gestureStatusPill.classList.add('hidden');
+    el.gestureStatusPill.classList.remove('inline-flex');
+    updateToggleUI(el.gesturesToggle, el.gesturesKnob, false);
+    return;
+  }
+
+  try {
+    state.gesturesEnabled = true;
+    updateToggleUI(el.gesturesToggle, el.gesturesKnob, true);
+    el.gestureStatusPill.classList.remove('hidden');
+    el.gestureStatusPill.classList.add('inline-flex');
+    el.gesturePreviewWrap.classList.remove('hidden');
+    await gestureCtrl.start();
+  } catch (err) {
+    gestureCtrl.stop();
+    state.gesturesEnabled = false;
+    el.gesturePreviewWrap.classList.add('hidden');
+    el.gestureStatusPill.classList.add('hidden');
+    el.gestureStatusPill.classList.remove('inline-flex');
+    updateToggleUI(el.gesturesToggle, el.gesturesKnob, false);
+    showError(err?.message || 'Camera permission denied for Hand Gestures.', false);
+  }
+});
 
 function openSettingsModal() {
   el.agentNameInput.value = state.agentName;
   updateVibeChips(state.agentVibe);
-  updateAutoSpeakToggleUI();
+  updateToggleUI(el.autoSpeakToggle, el.autoSpeakKnob, state.autoSpeak);
+  updateToggleUI(el.gesturesToggle, el.gesturesKnob, state.gesturesEnabled);
+  syncGoogleUI();
   el.settingsModal.classList.remove('hidden');
 }
 
@@ -1134,7 +1758,7 @@ document.querySelectorAll('.vibe-chip').forEach((chip) => {
 el.autoSpeakToggle.addEventListener('click', () => {
   state.autoSpeak = !state.autoSpeak;
   localStorage.setItem(STORAGE_KEYS.AUTO_SPEAK, String(state.autoSpeak));
-  updateAutoSpeakToggleUI();
+  updateToggleUI(el.autoSpeakToggle, el.autoSpeakKnob, state.autoSpeak);
   if (!state.autoSpeak) stopSpeaking();
 });
 
@@ -1145,17 +1769,28 @@ el.resetAllBtn.addEventListener('click', () => {
   state.memory = structuredClone(DEFAULT_MEMORY);
   state.history = [];
   state.resources = [];
+  state.pendingActions = [];
   state.previewItem = null;
   saveState();
   renderChatFeed();
   renderResourcesTab();
-  closePanel();
-  el.openPanelBtn.classList.add('hidden');
+  updateLayout();
   closeSettingsModal();
 });
 
+// Optional fallback Google Client ID from /api/config
+fetch('/api/config')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((cfg) => {
+    if (cfg?.googleClientId && !state.googleClientId) {
+      state.googleClientId = cfg.googleClientId;
+      syncGoogleUI();
+    }
+  })
+  .catch(() => {});
+
 // ---------------------------------------------------------------------------
-// 8. PWA INSTALL, iOS TIP & SERVICE WORKER
+// 10. PWA INSTALL, iOS TIP & SERVICE WORKER
 // ---------------------------------------------------------------------------
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
@@ -1207,6 +1842,4 @@ setOrbState('idle');
 checkIosSafariTip();
 renderChatFeed();
 renderResourcesTab();
-if (state.history.length > 0) {
-  openPanel('chat');
-}
+updateLayout();

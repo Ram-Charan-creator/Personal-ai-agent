@@ -1,8 +1,9 @@
-const CACHE_NAME = 'cherry-shell-v2';
+const CACHE_NAME = 'cherry-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',
   './app.js',
+  './connectors.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -32,8 +33,13 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Keep /api/* strictly network-only so agent outputs are never stale
-  if (url.pathname.startsWith('/api/') || request.method !== 'GET') {
+  // Keep /api/*, googleapis.com, and accounts.google.com strictly network-only
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.hostname.endsWith('googleapis.com') ||
+    url.hostname.endsWith('accounts.google.com') ||
+    request.method !== 'GET'
+  ) {
     return;
   }
 

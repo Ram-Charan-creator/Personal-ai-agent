@@ -9,6 +9,15 @@ const VALID_DOMAINS = [
   'entertainment',
 ];
 
+const VALID_ACTION_TYPES = [
+  'open_url',
+  'whatsapp_draft',
+  'gmail_search',
+  'gmail_draft',
+  'contact_lookup',
+  'call_or_sms',
+];
+
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
@@ -81,14 +90,28 @@ const RESPONSE_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['open_url'],
+            enum: VALID_ACTION_TYPES,
+          },
+          launch_mode: {
+            type: 'string',
+            enum: ['direct', 'preview'],
           },
           label: { type: 'string' },
           url: { type: 'string' },
-          embed_hint: { type: 'boolean' },
-          auto_open: { type: 'boolean' },
+          recipient_name: { type: 'string' },
+          phone_hint: { type: 'string' },
+          message: { type: 'string' },
+          query: { type: 'string' },
+          to_email: { type: 'string' },
+          subject: { type: 'string' },
+          body: { type: 'string' },
+          name: { type: 'string' },
+          mode: {
+            type: 'string',
+            enum: ['call', 'sms'],
+          },
         },
-        required: ['type', 'label', 'url', 'embed_hint', 'auto_open'],
+        required: ['type'],
       },
     },
   },
@@ -149,16 +172,74 @@ function classifyError(err) {
   };
 }
 
-function sanitizeHttpsUrl(rawUrl) {
+function sanitizeSafeUrl(rawUrl, allowTelSms = false) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith('https://')) return null;
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return null;
+  }
+  if (allowTelSms && (lower.startsWith('tel:') || lower.startsWith('sms:'))) {
+    return trimmed;
+  }
+  if (!lower.startsWith('https://')) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') return null;
-    return parsed.toString();
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
   } catch {
     return null;
+  }
+}
+
+function normalizeAction(raw) {
+  if (!raw || !VALID_ACTION_TYPES.includes(raw.type)) return null;
+
+  switch (raw.type) {
+    case 'open_url': {
+      const safeUrl = sanitizeSafeUrl(raw.url, true);
+      if (!safeUrl) return null;
+      return {
+        type: 'open_url',
+        launch_mode: raw.launch_mode === 'preview' ? 'preview' : 'direct',
+        label: String(raw.label || 'Website').trim().slice(0, 60),
+        url: safeUrl,
+      };
+    }
+    case 'whatsapp_draft':
+      return {
+        type: 'whatsapp_draft',
+        recipient_name: String(raw.recipient_name || '').trim().slice(0, 80),
+        phone_hint: String(raw.phone_hint || '').trim().slice(0, 30),
+        message: String(raw.message || '').trim().slice(0, 500),
+      };
+    case 'gmail_search':
+      return {
+        type: 'gmail_search',
+        query: String(raw.query || '').trim().slice(0, 120),
+      };
+    case 'gmail_draft':
+      return {
+        type: 'gmail_draft',
+        recipient_name: String(raw.recipient_name || '').trim().slice(0, 80),
+        to_email: String(raw.to_email || '').trim().slice(0, 120),
+        subject: String(raw.subject || '').trim().slice(0, 160),
+        body: String(raw.body || '').trim().slice(0, 2000),
+      };
+    case 'contact_lookup':
+      return {
+        type: 'contact_lookup',
+        name: String(raw.name || raw.recipient_name || '').trim().slice(0, 80),
+      };
+    case 'call_or_sms':
+      return {
+        type: 'call_or_sms',
+        mode: raw.mode === 'sms' ? 'sms' : 'call',
+        recipient_name: String(raw.recipient_name || raw.name || '').trim().slice(0, 80),
+        message: String(raw.message || '').trim().slice(0, 400),
+      };
+    default:
+      return null;
   }
 }
 
@@ -245,7 +326,7 @@ export default async function handler(req, res) {
   const systemInstruction = [
     `You are "${agentName}", a calm, thoughtful personal AI assistant speaking in a "${agentVibe}" tone.`,
     'LANGUAGE RULE (AUTOMATIC):',
-    '- If the user writes in Telugu script OR Romanized Telugu (Tenglish, e.g. "naku repu exam undi", "ela unnav", "konchem help cheyyi"), reply in warm, natural, everyday spoken Telugu (Telugu script)—never robotic literal translation.',
+    '- If the user writes in Telugu script OR Romanized Telugu (Tenglish), reply in warm, natural, everyday spoken Telugu (Telugu script)—never robotic literal translation.',
     '- If the user writes in English, reply in clear, everyday English.',
     '- For any other language, reply naturally in that language.',
     '- Keep spoken_reply to 1-2 short, natural everyday sentences with zero markdown, asterisks, emojis, or URLs.',
@@ -258,9 +339,15 @@ export default async function handler(req, res) {
     '- technical_study: exam revision plans, coding help, concept breakdowns.',
     '- entertainment: light jokes or brief motivation breaks when appropriate.',
     '',
-    'RESOURCES & WEBSITE LAUNCHER:',
-    '- When the user asks to learn, study, research, or solve a problem, include helpful curated items in resources using ONLY real, reliable root or search https:// URLs (e.g., https://www.youtube.com/results?search_query=..., https://www.google.com/search?q=..., https://developer.mozilla.org, https://www.khanacademy.org, https://github.com/search?q=...). NEVER invent deep URLs that could 404.',
-    '- When the user asks to open or search a website (e.g. "open YouTube", "open GitHub", "search physics on YouTube", "open LeetCode", "open Google Calendar", "open Gmail"), add an action in actions with type "open_url", a clean label, a valid https:// URL, embed_hint (false for major sites like YouTube/Google/GitHub that block iframes), and auto_open: true.',
+    'RESOURCES & STRUCTURED ACTIONS:',
+    '- resources: When the user asks to learn, study, research, or solve a problem, include helpful curated https:// root or search URLs (e.g. YouTube search, Google search, MDN, Khan Academy, GitHub search). Never invent fake deep URLs.',
+    '- actions (emit ONLY when the user asks to perform an action):',
+    '  1. open_url: For "open YouTube", "search [q] on YouTube", "open Maps for [place]", "add calendar event", "open GitHub/LeetCode/Gmail", etc. Set launch_mode: "direct" (unless user explicitly says "preview [site]", then "preview"). Use https:// URLs only (YouTube: https://www.youtube.com or https://www.youtube.com/results?search_query=..., Google: https://www.google.com/search?q=..., Maps: https://www.google.com/maps/search/?api=1&query=..., Calendar: https://calendar.google.com/calendar/render?action=TEMPLATE&text=...&details=...).',
+    '  2. whatsapp_draft: For "send WhatsApp to [Name] saying [msg]". Include recipient_name, phone_hint (if given), and message.',
+    '  3. gmail_search: For "check my emails", "read latest emails", "search emails from [Name]". Include query (e.g. "is:unread" or "from:Name").',
+    '  4. gmail_draft: For "send email to [Name/email] about [subject]". Include recipient_name, to_email (if given), subject, body. Never claim the email was already sent.',
+    '  5. contact_lookup: For "find [Name] phone/email/contact". Include name.',
+    '  6. call_or_sms: For "call [Name]" or "send SMS to [Name] saying [msg]". Include mode ("call" or "sms"), recipient_name, message.',
   ].join('\n');
 
   const historyBlock =
@@ -281,7 +368,6 @@ export default async function handler(req, res) {
   for (let mIdx = 0; mIdx < models.length; mIdx++) {
     const model = models[mIdx];
 
-    // Up to 2 quick retries on 503/429/UNAVAILABLE before moving to next fallback model
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const resp = await withTimeout(
@@ -324,7 +410,7 @@ export default async function handler(req, res) {
         const resources = Array.isArray(data.resources)
           ? data.resources
               .map((r) => {
-                const safeUrl = sanitizeHttpsUrl(r?.url);
+                const safeUrl = sanitizeSafeUrl(r?.url, false);
                 if (!safeUrl) return null;
                 return {
                   title: String(r.title || 'Resource').trim(),
@@ -338,20 +424,7 @@ export default async function handler(req, res) {
           : [];
 
         const actions = Array.isArray(data.actions)
-          ? data.actions
-              .map((a) => {
-                const safeUrl = sanitizeHttpsUrl(a?.url);
-                if (!safeUrl) return null;
-                return {
-                  type: 'open_url',
-                  label: String(a.label || 'Website').trim(),
-                  url: safeUrl,
-                  embed_hint: Boolean(a.embed_hint),
-                  auto_open: Boolean(a.auto_open),
-                };
-              })
-              .filter(Boolean)
-              .slice(0, 3)
+          ? data.actions.map(normalizeAction).filter(Boolean).slice(0, 4)
           : [];
 
         const reply =
