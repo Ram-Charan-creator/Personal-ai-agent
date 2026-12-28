@@ -278,7 +278,7 @@ function getModelCandidates() {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const defaults = ['gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  const defaults = ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.5-flash'];
   return [...new Set([primary, ...envFallbacks, ...defaults])];
 }
 
@@ -374,19 +374,24 @@ export default async function handler(req, res) {
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        const config = {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+          temperature: 0.35,
+          maxOutputTokens: 1024,
+        };
+        if (attempt === 0) {
+          config.thinkingConfig = { thinkingBudget: 0 };
+        }
+
         const resp = await withTimeout(
           ai.models.generateContent({
             model,
             contents: userPrompt,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: RESPONSE_SCHEMA,
-              temperature: 0.35,
-              maxOutputTokens: 1024,
-            },
+            config,
           }),
-          9000,
+          8500,
           'Cherry AI'
         );
 
@@ -454,8 +459,14 @@ export default async function handler(req, res) {
         });
       } catch (err) {
         lastErr = err;
-        if (isRetryableError(err) && attempt < 2) {
-          await delay(350 * (attempt + 1));
+        console.error(`[Cherry API] model=${model} attempt=${attempt} error:`, err?.message || err);
+        const msg = String(err?.message || '');
+        if (attempt === 0 && /thinking/i.test(msg)) {
+          // Retry immediately without thinkingConfig if model doesn't support it
+          continue;
+        }
+        if (isRetryableError(err) && attempt < 1) {
+          await delay(250);
           continue;
         }
         break;

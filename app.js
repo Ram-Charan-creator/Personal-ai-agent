@@ -100,6 +100,7 @@ const el = {
   previewCardDomain: document.getElementById('previewCardDomain'),
   previewCardTitle: document.getElementById('previewCardTitle'),
   previewCardReason: document.getElementById('previewCardReason'),
+  previewCardImg: document.getElementById('previewCardImg'),
   previewCardOpenBtn: document.getElementById('previewCardOpenBtn'),
   toggleIframeBtn: document.getElementById('toggleIframeBtn'),
   previewIframeWrap: document.getElementById('previewIframeWrap'),
@@ -567,8 +568,31 @@ function openPreview(item) {
   el.previewCardDomain.textContent = domain;
   el.previewCardTitle.textContent = state.previewItem.title;
   el.previewCardReason.textContent = state.previewItem.reason;
+  el.previewCardImg.classList.add('hidden');
+  el.previewCardImg.src = '';
   el.previewExternalLink.href = safeUrl;
   el.previewCardOpenBtn.href = safeUrl;
+
+  // Fetch Wikipedia thumbnail/summary image when previewing a Wikipedia link
+  if (domain.endsWith('wikipedia.org') && safeUrl.includes('/wiki/')) {
+    const slug = safeUrl.split('/wiki/')[1]?.split('#')[0];
+    if (slug) {
+      fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((wiki) => {
+          if (state.previewItem?.url !== safeUrl || !wiki) return;
+          if (wiki.thumbnail?.source) {
+            el.previewCardImg.src = wiki.thumbnail.source;
+            el.previewCardImg.alt = wiki.title || state.previewItem.title;
+            el.previewCardImg.classList.remove('hidden');
+          }
+          if (wiki.extract) {
+            el.previewCardReason.textContent = wiki.extract.slice(0, 220) + (wiki.extract.length > 220 ? '...' : '');
+          }
+        })
+        .catch(() => {});
+    }
+  }
 
   el.previewIframeWrap.classList.add('hidden');
   el.previewIframe.src = 'about:blank';
