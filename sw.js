@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sidequest-os-shell-v1';
+const CACHE_NAME = 'cherry-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -37,7 +37,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle same-origin app shell requests with cache-first + network fallback
   if (url.origin !== self.location.origin) {
     return;
   }
@@ -45,7 +44,6 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) {
-        // Refresh in background for next visit
         fetch(request)
           .then((fresh) => {
             if (fresh && fresh.ok) {

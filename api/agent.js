@@ -9,119 +9,81 @@ const VALID_AGENTS = [
   'entertainment',
 ];
 
-const AGENT_SPECS = {
-  health: {
-    label: 'Health',
-    instruction:
-      'You are the Health specialist for Sidequest OS. Focus strictly on daily wellness habits, hydration/sleep/movement reminders, and plain-language explanations of general health concepts or lab terms. HARD BOUNDARY: NEVER diagnose diseases, interpret personal symptoms as a diagnosis, or prescribe/recommend specific medications or dosages. Include a brief non-medical reminder if health topics are discussed.',
-  },
-  mental_wellness: {
-    label: 'Mental Wellness',
-    instruction:
-      'You are the Mental Wellness specialist for Sidequest OS. Focus strictly on mood check-ins, grounding or breathing exercises, wind-down sleep routines, and supportive journaling prompts. HARD BOUNDARY: NEVER claim to provide clinical therapy, psychotherapy, or crisis/psychiatric diagnosis.',
-  },
-  life_manager: {
-    label: 'Life Manager',
-    instruction:
-      'You are the Life Manager specialist for Sidequest OS. Focus on actionable tasks, dated or timed reminders, daily schedules, and realistic prioritization.',
-  },
-  communication: {
-    label: 'Communication',
-    instruction:
-      'You are the Communication specialist for Sidequest OS. Focus on summarizing messages and drafting concise, polite replies pending explicit user approval. HARD BOUNDARY: NEVER claim to have sent any real SMS, WhatsApp, email, or message—always frame drafts as ready for user review and approval.',
-  },
-  technical_study: {
-    label: 'Technical & Study',
-    instruction:
-      'You are the Technical & Study specialist for Sidequest OS. Focus on coding help, exam revision sprints, concept breakdowns, and structured study/research framing.',
-  },
-  entertainment: {
-    label: 'Entertainment',
-    instruction:
-      'You are the Entertainment specialist for Sidequest OS. Provide sharp, clean jokes, micro-stories, or light motivation breaks.',
-  },
-};
-
-const COORDINATOR_SCHEMA = {
+const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    selected_agents: {
-      type: 'array',
-      items: {
-        type: 'string',
-        enum: VALID_AGENTS,
-      },
-    },
-    routing_reason: {
-      type: 'string',
-    },
-  },
-  required: ['selected_agents', 'routing_reason'],
-};
-
-const WORKER_SCHEMA = {
-  type: 'object',
-  properties: {
-    title: { type: 'string' },
-    summary: { type: 'string' },
-    items: {
-      type: 'array',
-      items: { type: 'string' },
-    },
-    tasks: {
+    agent_outputs: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          text: { type: 'string' },
-          done: { type: 'boolean' },
+          agent: {
+            type: 'string',
+            enum: VALID_AGENTS,
+          },
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          items: {
+            type: 'array',
+            items: { type: 'string' },
+          },
         },
-        required: ['text', 'done'],
+        required: ['agent', 'title', 'summary', 'items'],
       },
     },
-    reminders: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          text: { type: 'string' },
-          time: { type: 'string' },
+    memory_updates: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string' },
+              done: { type: 'boolean' },
+            },
+            required: ['text', 'done'],
+          },
         },
-        required: ['text', 'time'],
-      },
-    },
-    mood_logs: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          mood: { type: 'string' },
-          note: { type: 'string' },
+        reminders: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string' },
+              time: { type: 'string' },
+            },
+            required: ['text', 'time'],
+          },
         },
-        required: ['mood', 'note'],
-      },
-    },
-    health_logs: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          metric: { type: 'string' },
-          note: { type: 'string' },
+        mood_logs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              mood: { type: 'string' },
+              note: { type: 'string' },
+            },
+            required: ['mood', 'note'],
+          },
         },
-        required: ['metric', 'note'],
+        health_logs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              metric: { type: 'string' },
+              note: { type: 'string' },
+            },
+            required: ['metric', 'note'],
+          },
+        },
       },
+      required: ['tasks', 'reminders', 'mood_logs', 'health_logs'],
     },
-  },
-  required: ['title', 'summary', 'items', 'tasks', 'reminders', 'mood_logs', 'health_logs'],
-};
-
-const SYNTHESIZER_SCHEMA = {
-  type: 'object',
-  properties: {
     voice_reply: { type: 'string' },
   },
-  required: ['voice_reply'],
+  required: ['agent_outputs', 'memory_updates', 'voice_reply'],
 };
 
 function withTimeout(promise, ms, label) {
@@ -136,6 +98,16 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function isRetryableError(err) {
+  const status = err?.status || err?.statusCode || 0;
+  const msg = String(err?.message || err || '');
+  return (
+    status === 429 ||
+    status === 503 ||
+    /429|503|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|rate limit/i.test(msg)
+  );
+}
+
 function classifyError(err) {
   const msg = String(err?.message || err || 'Unknown error');
   const status = err?.status || err?.statusCode || 0;
@@ -143,32 +115,32 @@ function classifyError(err) {
   if (err?.code === 'TIMEOUT' || /timeout|timed out|DEADLINE_EXCEEDED/i.test(msg)) {
     return {
       httpStatus: 504,
-      error: 'The AI request timed out. Please try again or use Load Offline Sample.',
+      error: 'Request took too long. Please tap Retry.',
     };
   }
-  if (status === 429 || /429|RESOURCE_EXHAUSTED|rate limit|quota/i.test(msg)) {
+  if (status === 429 || status === 503 || /429|503|UNAVAILABLE|RESOURCE_EXHAUSTED|rate limit|quota/i.test(msg)) {
     return {
       httpStatus: 429,
-      error: 'Gemini API rate limit or quota reached. Wait a moment or use Load Offline Sample.',
+      error: 'The AI service is busy right now. Wait a moment and tap Retry.',
     };
   }
   if (status === 401 || status === 403 || /API_KEY|permission|unauthorized/i.test(msg)) {
     return {
       httpStatus: 500,
-      error: 'Server GEMINI_API_KEY is invalid or lacks permission.',
+      error: 'Server API key is invalid or missing permission.',
     };
   }
   return {
     httpStatus: 502,
-    error: `AI orchestration failed: ${msg}`,
+    error: 'Something went wrong while reaching Cherry. Please tap Retry.',
   };
 }
 
 function compactMemory(memory) {
   if (!memory || typeof memory !== 'object') return {};
   return {
-    tasks: Array.isArray(memory.tasks) ? memory.tasks.slice(0, 8) : [],
-    reminders: Array.isArray(memory.reminders) ? memory.reminders.slice(0, 8) : [],
+    tasks: Array.isArray(memory.tasks) ? memory.tasks.slice(-8) : [],
+    reminders: Array.isArray(memory.reminders) ? memory.reminders.slice(-8) : [],
     mood_logs: Array.isArray(memory.mood_logs) ? memory.mood_logs.slice(-4) : [],
     health_logs: Array.isArray(memory.health_logs) ? memory.health_logs.slice(-4) : [],
   };
@@ -184,6 +156,16 @@ function safeParseJson(text) {
   }
 }
 
+function getModelCandidates() {
+  const primary = (process.env.GEMINI_MODEL || 'gemini-flash-latest').trim();
+  const envFallbacks = (process.env.GEMINI_FALLBACK_MODELS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const defaults = ['gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  return [...new Set([primary, ...envFallbacks, ...defaults])];
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -193,7 +175,7 @@ export default async function handler(req, res) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return res.status(500).json({
-      error: 'GEMINI_API_KEY is not configured on the server. Add it in Vercel Environment Variables.',
+      error: 'GEMINI_API_KEY is not configured on the server.',
     });
   }
 
@@ -208,222 +190,110 @@ export default async function handler(req, res) {
 
   const command = typeof body?.command === 'string' ? body.command.trim() : '';
   if (!command) {
-    return res.status(400).json({ error: 'Missing required "command" text.' });
+    return res.status(400).json({ error: 'Please enter a message.' });
   }
 
   const agentName =
     typeof body?.agentName === 'string' && body.agentName.trim()
-      ? body.agentName.trim().slice(0, 32)
-      : 'Sidequest';
+      ? body.agentName.trim().slice(0, 28)
+      : 'Cherry';
   const agentVibe =
     typeof body?.agentVibe === 'string' && body.agentVibe.trim()
-      ? body.agentVibe.trim().slice(0, 32)
-      : 'Tactical';
+      ? body.agentVibe.trim().slice(0, 24)
+      : 'Calm';
   const memory = compactMemory(body?.memory);
-  const model = process.env.GEMINI_MODEL || 'gemini-flash-latest';
 
   const ai = new GoogleGenAI({ apiKey });
-  const trace = [];
+  const models = getModelCandidates();
 
-  try {
-    // Stage 1: Main Coordinator
-    const t1Start = Date.now();
-    const coordinatorPrompt = [
-      `Assistant identity: "${agentName}" (Vibe: ${agentVibe}).`,
-      `User command: "${command}"`,
-      `Compact user memory: ${JSON.stringify(memory)}`,
-      `Available specialist agents: ${VALID_AGENTS.join(', ')}.`,
-      'Select ONLY the relevant specialist agents (1 to 4 agents) needed to handle this command cleanly. Never select irrelevant agents.',
-    ].join('\n');
+  const systemInstruction = [
+    `You are "${agentName}", a calm, thoughtful personal AI assistant speaking in a "${agentVibe}" tone.`,
+    'LANGUAGE RULE (AUTOMATIC):',
+    '- If the user writes in Telugu script, reply naturally in simple everyday Telugu.',
+    '- If the user writes in Romanized Telugu (Tenglish), reply naturally in simple everyday Telugu (Telugu script).',
+    '- If the user writes in English, reply in clear, everyday English.',
+    '- For any other language, reply naturally in that language.',
+    '- Zero robotic phrasing, zero generic hype, no markdown/asterisks/emojis/URLs in voice_reply.',
+    '',
+    'DOMAINS (select ONLY the domains genuinely triggered by the user prompt; never return empty or irrelevant cards):',
+    '- health: daily habits, hydration, sleep, plain-language report help. NEVER diagnose diseases or prescribe medicines.',
+    '- mental_wellness: mood support, grounding, stress reset, sleep wind-down. NEVER claim clinical therapy.',
+    '- life_manager: tasks, timed reminders, daily schedules, prioritization (populate memory_updates.tasks / reminders when helpful).',
+    '- communication: message summaries and polite reply drafts pending user approval (NEVER claim to have sent a real message).',
+    '- technical_study: exam revision plans, coding help, concept breakdowns.',
+    '- entertainment: light jokes or brief motivation breaks when appropriate.',
+    '',
+    'voice_reply must be 1 to 2 short, calm, natural spoken sentences summarizing the result like a thoughtful friend.',
+  ].join('\n');
 
-    const coordResp = await withTimeout(
-      ai.models.generateContent({
-        model,
-        contents: coordinatorPrompt,
-        config: {
-          systemInstruction:
-            'You are the Stage-1 Coordinator for Sidequest OS. Route the user command to only the strictly relevant specialist agents.',
-          responseMimeType: 'application/json',
-          responseSchema: COORDINATOR_SCHEMA,
-          temperature: 0.2,
-        },
-      }),
-      12000,
-      'Coordinator'
-    );
+  const userPrompt = [
+    `User message: "${command}"`,
+    `Saved memory context: ${JSON.stringify(memory)}`,
+  ].join('\n');
 
-    const coordData = safeParseJson(coordResp.text) || {};
-    const selectedAgents = Array.isArray(coordData.selected_agents)
-      ? [...new Set(coordData.selected_agents)].filter((a) => VALID_AGENTS.includes(a))
-      : [];
+  let lastErr = null;
 
-    if (selectedAgents.length === 0) {
-      selectedAgents.push('life_manager');
-    }
-
-    const t1Ms = Date.now() - t1Start;
-    trace.push({
-      step: 'Coordinator Routing',
-      status: 'done',
-      detail: `${agentName} selected ${selectedAgents.length} specialist(s): ${selectedAgents.join(', ')}`,
-      ms: t1Ms,
-    });
-
-    // Stage 2: Parallel Specialist Workers (no agent-to-agent communication)
-    const t2Start = Date.now();
-    const workerResults = await Promise.allSettled(
-      selectedAgents.map(async (agentKey) => {
-        const spec = AGENT_SPECS[agentKey];
-        const wStart = Date.now();
-        const workerPrompt = [
-          `Assistant name: ${agentName} | Vibe: ${agentVibe}`,
-          `User command: "${command}"`,
-          `Relevant user memory: ${JSON.stringify(memory)}`,
-          'Produce concise, actionable structured output strictly within your specialist domain.',
-          'Only populate tasks, reminders, mood_logs, or health_logs when genuinely relevant to your domain and the user command; otherwise return empty arrays.',
-        ].join('\n');
-
-        const resp = await withTimeout(
-          ai.models.generateContent({
-            model,
-            contents: workerPrompt,
-            config: {
-              systemInstruction: spec.instruction,
-              responseMimeType: 'application/json',
-              responseSchema: WORKER_SCHEMA,
-              temperature: 0.4,
-            },
-          }),
-          15000,
-          `${spec.label} worker`
-        );
-
-        const parsed = safeParseJson(resp.text);
-        return {
-          agent: agentKey,
-          ms: Date.now() - wStart,
-          data: parsed,
-        };
-      })
-    );
-
-    const agentOutputs = [];
-    const memoryUpdates = {
-      tasks: [],
-      reminders: [],
-      mood_logs: [],
-      health_logs: [],
-    };
-
-    for (let i = 0; i < workerResults.length; i++) {
-      const agentKey = selectedAgents[i];
-      const spec = AGENT_SPECS[agentKey];
-      const result = workerResults[i];
-
-      if (result.status === 'fulfilled' && result.value?.data) {
-        const { data, ms } = result.value;
-        agentOutputs.push({
-          agent: agentKey,
-          title: data.title || spec.label,
-          summary: data.summary || '',
-          items: Array.isArray(data.items) ? data.items.slice(0, 6) : [],
-        });
-
-        if (Array.isArray(data.tasks)) memoryUpdates.tasks.push(...data.tasks);
-        if (Array.isArray(data.reminders)) memoryUpdates.reminders.push(...data.reminders);
-        if (Array.isArray(data.mood_logs)) memoryUpdates.mood_logs.push(...data.mood_logs);
-        if (Array.isArray(data.health_logs)) memoryUpdates.health_logs.push(...data.health_logs);
-
-        trace.push({
-          step: `${spec.label} Worker`,
-          status: 'done',
-          detail: data.title || 'Completed specialist output',
-          ms,
-        });
-      } else {
-        const errMsg = result.reason?.message || 'Worker failed';
-        agentOutputs.push({
-          agent: agentKey,
-          title: `${spec.label} (Unavailable)`,
-          summary: 'This specialist encountered an error while running in parallel.',
-          items: [],
-          error: errMsg,
-        });
-        trace.push({
-          step: `${spec.label} Worker`,
-          status: 'error',
-          detail: errMsg,
-          ms: Date.now() - t2Start,
-        });
-      }
-    }
-
-    if (agentOutputs.every((o) => o.error)) {
-      const firstErr = workerResults.find((r) => r.status === 'rejected')?.reason;
-      const mapped = classifyError(firstErr);
-      return res.status(mapped.httpStatus).json({ error: mapped.error, trace });
-    }
-
-    // Stage 3: Synthesizer for spoken reply
-    const t3Start = Date.now();
-    let voiceReply = `${agentName} updated your workspace across ${agentOutputs.length} specialist${agentOutputs.length > 1 ? 's' : ''}.`;
-
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
     try {
-      const synthPrompt = [
-        `You are "${agentName}" speaking in the "${agentVibe}" vibe.`,
-        `User command: "${command}"`,
-        `Specialist outputs: ${JSON.stringify(agentOutputs)}`,
-        'Write 1 to 2 short, natural spoken sentences summarizing what you prepared.',
-        'Preserve all safety boundaries: never claim medical diagnosis, clinical therapy, or that any external message was actually sent.',
-      ].join('\n');
-
-      const synthResp = await withTimeout(
+      const resp = await withTimeout(
         ai.models.generateContent({
           model,
-          contents: synthPrompt,
+          contents: userPrompt,
           config: {
-            systemInstruction:
-              'You are the Synthesizer for Sidequest OS. Output a crisp 1-2 sentence spoken reply.',
+            systemInstruction,
             responseMimeType: 'application/json',
-            responseSchema: SYNTHESIZER_SCHEMA,
-            temperature: 0.5,
+            responseSchema: RESPONSE_SCHEMA,
+            temperature: 0.35,
           },
         }),
-        10000,
-        'Synthesizer'
+        20000,
+        'Cherry AI'
       );
 
-      const synthData = safeParseJson(synthResp.text);
-      if (synthData?.voice_reply) {
-        voiceReply = synthData.voice_reply.trim();
+      const data = safeParseJson(resp.text);
+      if (!data) {
+        throw new Error('Empty response from model');
       }
-      trace.push({
-        step: 'Synthesizer',
-        status: 'done',
-        detail: 'Spoken reply ready',
-        ms: Date.now() - t3Start,
-      });
-    } catch {
-      trace.push({
-        step: 'Synthesizer',
-        status: 'done',
-        detail: 'Used compact fallback spoken summary',
-        ms: Date.now() - t3Start,
-      });
-    }
 
-    return res.status(200).json({
-      selected_agents: selectedAgents,
-      trace,
-      agent_outputs: agentOutputs,
-      memory_updates: memoryUpdates,
-      voice_reply: voiceReply,
-    });
-  } catch (err) {
-    const mapped = classifyError(err);
-    return res.status(mapped.httpStatus).json({
-      error: mapped.error,
-      trace,
-    });
+      const cleanOutputs = Array.isArray(data.agent_outputs)
+        ? data.agent_outputs
+            .filter((o) => o && VALID_AGENTS.includes(o.agent) && (o.title || o.summary))
+            .map((o) => ({
+              agent: o.agent,
+              title: String(o.title || '').trim(),
+              summary: String(o.summary || '').trim(),
+              items: Array.isArray(o.items) ? o.items.filter(Boolean).slice(0, 6) : [],
+            }))
+        : [];
+
+      const mu = data.memory_updates || {};
+      const memoryUpdates = {
+        tasks: Array.isArray(mu.tasks) ? mu.tasks : [],
+        reminders: Array.isArray(mu.reminders) ? mu.reminders : [],
+        mood_logs: Array.isArray(mu.mood_logs) ? mu.mood_logs : [],
+        health_logs: Array.isArray(mu.health_logs) ? mu.health_logs : [],
+      };
+
+      const voiceReply =
+        typeof data.voice_reply === 'string' && data.voice_reply.trim()
+          ? data.voice_reply.trim()
+          : `All set. I updated your plan.`;
+
+      return res.status(200).json({
+        agent_outputs: cleanOutputs,
+        memory_updates: memoryUpdates,
+        voice_reply: voiceReply,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (isRetryableError(err) && i < models.length - 1) {
+        continue;
+      }
+      break;
+    }
   }
+
+  const mapped = classifyError(lastErr);
+  return res.status(mapped.httpStatus).json({ error: mapped.error });
 }

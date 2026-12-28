@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Sidequest OS — Name your AI. Run your life.</title>
+  <title>Cherry</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
@@ -23,7 +23,6 @@
           },
           fontFamily: {
             sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
-            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
           },
         },
       },
@@ -36,302 +35,192 @@
       -webkit-tap-highlight-color: transparent;
       overflow-x: hidden;
     }
-    /* Custom subtle scrollbar */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #09090b; }
     ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 9999px; }
-    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+    #stickyOrbBar.is-compact #voiceOrbCanvas {
+      width: 96px;
+      height: 96px;
+    }
+    #stickyOrbBar.is-compact {
+      padding-top: 0.5rem;
+      padding-bottom: 0.5rem;
+    }
   </style>
 </head>
 <body class="min-h-screen bg-[#09090b] text-zinc-100 antialiased selection:bg-sky-500/30 selection:text-sky-200 overflow-x-hidden">
-  <!-- iOS Safari Install Tip (shown only on iOS Safari when not standalone) -->
-  <div id="iosTipBanner" class="hidden border-b border-[#27272a] bg-[#18181b] px-4 py-2.5 text-xs text-zinc-300">
-    <div class="mx-auto flex max-w-5xl items-center justify-between gap-3">
-      <div class="flex items-center gap-2">
-        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-sky-400">
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 3v12m0-12l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </span>
-        <span>Install on iPhone: tap <strong class="text-white">Share</strong> &rarr; <strong class="text-white">Add to Home Screen</strong></span>
-      </div>
-      <button id="dismissIosTipBtn" type="button" aria-label="Dismiss iPhone install tip" class="rounded-md px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-white transition">
-        Dismiss
-      </button>
+  <!-- iOS Safari Install Tip -->
+  <div id="iosTipBanner" class="hidden border-b border-[#27272a] bg-[#18181b] px-4 py-2 text-xs text-zinc-300">
+    <div class="mx-auto flex max-w-2xl items-center justify-between gap-3">
+      <span>Install on iPhone: tap <strong class="text-white">Share</strong> &rarr; <strong class="text-white">Add to Home Screen</strong></span>
+      <button id="dismissIosTipBtn" type="button" class="rounded-md px-2 py-1 text-zinc-400 hover:bg-zinc-800 hover:text-white transition">Dismiss</button>
     </div>
   </div>
 
-  <!-- Header -->
-  <header class="sticky top-0 z-30 border-b border-[#27272a] bg-[#09090b]/90 backdrop-blur-md">
-    <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <img src="icons/icon-192.png" alt="Sidequest OS" class="h-8 w-8 rounded-lg border border-[#27272a] shrink-0" />
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-semibold tracking-tight text-white truncate">Sidequest OS</span>
-            <span class="hidden sm:inline-block rounded-full border border-[#27272a] bg-[#18181b] px-2 py-0.5 text-[10px] font-medium text-zinc-400">EXPO LIVE</span>
-          </div>
-          <p class="text-[11px] text-zinc-400 truncate">Name your AI. Run your life.</p>
-        </div>
-      </div>
+  <!-- Minimal Header -->
+  <header class="border-b border-[#27272a]/80 bg-[#09090b]">
+    <div class="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
+      <span id="headerAgentName" class="text-sm font-semibold tracking-tight text-white">Cherry</span>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-2">
         <button id="installAppBtn" type="button" class="hidden items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition">
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span>Install App</span>
+          Install App
         </button>
 
-        <button id="headerPersonalizeBtn" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600 hover:text-white transition">
-          <span class="h-2 w-2 rounded-full bg-sky-400"></span>
-          <span id="headerAgentName">Sidequest</span>
-          <svg class="h-3.5 w-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 113 3L7 19l-4 1 1-4L16.5 3.5z" stroke-linecap="round" stroke-linejoin="round"/>
+        <button id="settingsBtn" type="button" aria-label="Settings" class="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#27272a] bg-[#18181b] text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
       </div>
     </div>
   </header>
 
-  <main class="mx-auto max-w-5xl px-4 pb-16 pt-5 sm:px-6">
-    <!-- Hero + Particle Voice Orb -->
-    <section class="flex flex-col items-center text-center">
-      <p id="greetingText" class="mb-2 text-xs font-medium tracking-wide text-zinc-400">
-        Hey, I'm <span class="text-zinc-200 font-semibold">Sidequest</span>. Tap the orb or type a command.
-      </p>
+  <!-- Sticky Always-Visible Sharp Particle Orb -->
+  <div id="stickyOrbBar" class="sticky top-0 z-30 border-b border-[#27272a]/60 bg-[#09090b]/90 backdrop-blur-md py-4 transition-all duration-300">
+    <div class="mx-auto flex max-w-2xl flex-col items-center px-4 text-center">
+      <button id="orbTriggerBtn" type="button" aria-label="Toggle voice listening" class="relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
+        <canvas id="voiceOrbCanvas" width="220" height="220" class="block h-[196px] w-[196px] sm:h-[220px] sm:w-[220px] cursor-pointer select-none transition-all duration-300"></canvas>
+      </button>
 
-      <!-- Crisp 3D Particle Orb Canvas (ZERO CSS blur / fog) -->
-      <div class="relative flex items-center justify-center">
-        <button id="orbTriggerBtn" type="button" aria-label="Toggle voice listening" class="group relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
-          <canvas id="voiceOrbCanvas" width="260" height="260" class="block h-[230px] w-[230px] sm:h-[260px] sm:w-[260px] cursor-pointer select-none"></canvas>
-        </button>
-      </div>
-
-      <!-- Editable agentName, active agentVibe, and live state badge -->
-      <div class="mt-2 flex flex-wrap items-center justify-center gap-2">
-        <button id="orbNamePill" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1 text-xs font-semibold text-white hover:border-zinc-600 transition">
-          <span id="orbAgentName">Sidequest</span>
-          <svg class="h-3 w-3 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 20h9M16.5 3.5a2.121 2.121 0 113 3L7 19l-4 1 1-4L16.5 3.5z" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
+      <div class="mt-2 flex items-center justify-center gap-2">
+        <button id="orbNamePill" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1 text-xs font-medium text-white hover:border-zinc-600 transition">
+          <span id="orbAgentName">Cherry</span>
         </button>
 
-        <span id="orbVibePill" class="inline-flex items-center rounded-full border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-xs font-medium text-zinc-300">
-          Tactical
-        </span>
-
-        <span id="orbStateBadge" class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300">
+        <span id="orbStateBadge" class="inline-flex items-center gap-1.5 rounded-full border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-xs text-zinc-300">
           <span id="orbStateDot" class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
           <span id="orbStateText">Ready</span>
         </span>
-
-        <!-- Speech Language Toggle -->
-        <button id="langToggleBtn" type="button" title="Toggle voice recognition language" class="inline-flex items-center gap-1 rounded-full border border-[#27272a] bg-[#18181b] px-2.5 py-1 text-xs font-mono text-zinc-300 hover:border-zinc-600 hover:text-white transition">
-          <span id="langLabel">en-IN</span>
-        </button>
       </div>
+    </div>
+  </div>
 
-      <!-- Command Bar -->
-      <div class="mt-5 w-full max-w-2xl">
-        <form id="commandForm" class="flex items-center gap-2 rounded-2xl border border-[#27272a] bg-[#18181b] p-1.5 shadow-sm focus-within:border-zinc-600 transition">
-          <input
-            id="commandInput"
-            type="text"
-            autocomplete="off"
-            placeholder="Ask Sidequest anything — plan, study, reset, draft..."
-            class="w-full bg-transparent px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none"
-          />
-          <button id="micBtn" type="button" aria-label="Voice input" class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-zinc-600 hover:text-white transition">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-          <button id="sendBtn" type="submit" class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition">
-            <span>Run</span>
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M5 12h14M12 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-        </form>
-
-        <!-- Error / Status Banner -->
-        <div id="statusBanner" class="hidden mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-left text-xs text-rose-200"></div>
-
-        <!-- 3 Compact Demo Chips -->
-        <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
-          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-left text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Tomorrow I have an exam, remind me to study, and help me manage my sleep schedule.">
-            Exam + sleep schedule
-          </button>
-          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-left text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="I feel stressed and unfocused today. Help me reset my mind and plan tonight.">
-            Stress reset + tonight plan
-          </button>
-          <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3 py-1.5 text-left text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Draft a short polite message to my team saying I will submit my part by 8 PM.">
-            Draft 8 PM team update
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Clean Live Caption of Spoken Reply -->
-    <section id="spokenReplyCard" class="mx-auto mt-5 max-w-2xl rounded-2xl border border-[#27272a] bg-[#18181b]/90 px-4 py-3.5">
-      <div class="flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <span class="inline-flex h-2 w-2 rounded-full bg-sky-400"></span>
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Live Caption</span>
-        </div>
-        <button id="speakToggleBtn" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-600 hover:text-white disabled:opacity-40 transition">
-          <svg id="speakIcon" class="h-3 w-3 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Main Content -->
+  <main class="mx-auto max-w-2xl px-4 pb-16 pt-5">
+    <!-- Input Bar + 3 Quick Chips -->
+    <section>
+      <form id="commandForm" class="flex items-center gap-2 rounded-2xl border border-[#27272a] bg-[#18181b] p-1.5 focus-within:border-zinc-600 transition">
+        <input
+          id="commandInput"
+          type="text"
+          autocomplete="off"
+          placeholder="Ask Cherry anything..."
+          class="w-full bg-transparent px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none"
+        />
+        <button id="micBtn" type="button" aria-label="Voice input" class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-zinc-600 hover:text-white transition">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span id="speakToggleLabel">Speak</span>
+        </button>
+        <button id="sendBtn" type="submit" class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition">
+          <span id="sendBtnText">Send</span>
+        </button>
+      </form>
+
+      <!-- 3 Quick Chips -->
+      <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Help me plan my exam revision and a healthy sleep schedule tonight.">
+          Exam &amp; Sleep
+        </button>
+        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="I feel stressed right now. Help me calm down and reset my focus.">
+          Stress Reset
+        </button>
+        <button type="button" class="demo-chip rounded-full border border-[#27272a] bg-[#18181b] px-3.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition" data-prompt="Build a simple daily student plan with my top priorities and reminders.">
+          Student Plan
         </button>
       </div>
-      <p id="spokenReplyText" class="mt-2 text-sm leading-relaxed text-zinc-200">
-        Ready when you are. Tap the orb or run a command.
-      </p>
     </section>
 
-    <!-- Collapsible Details Drawer (Closed by default) -->
-    <details id="detailsDrawer" class="group mx-auto mt-5 max-w-5xl rounded-2xl border border-[#27272a] bg-[#18181b]/60">
-      <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-xs font-medium text-zinc-300 hover:text-white transition select-none">
-        <div class="flex items-center gap-2.5">
-          <span>Details</span>
-          <span id="activeCountLabel" class="rounded-full border border-[#27272a] bg-[#09090b] px-2 py-0.5 font-mono text-[10px] text-zinc-400">0 active</span>
-        </div>
-        <svg class="h-4 w-4 text-zinc-400 transition-transform duration-200 group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </summary>
-
-      <div class="border-t border-[#27272a] px-4 pb-5 pt-4 space-y-6">
-        <!-- Quick Demo Controls -->
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Specialist Agents (Parallel Stage-2)</span>
-          <div class="flex items-center gap-2">
-            <button id="offlineSampleBtn" type="button" class="inline-flex items-center gap-1.5 rounded-full border border-orange-500/40 bg-orange-500/10 px-3 py-1 text-[11px] font-medium text-orange-300 hover:bg-orange-500/20 transition">
-              <span>Load Offline Sample</span>
-            </button>
-            <button id="resetDemoBtn" type="button" class="rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1 text-[11px] font-medium text-zinc-300 hover:border-rose-500/50 hover:text-rose-300 transition">
-              Reset Demo
-            </button>
-          </div>
-        </div>
-
-        <!-- 6 Specialist Agent Cards -->
-        <div id="agentGrid" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <!-- Rendered by app.js -->
-        </div>
-
-        <!-- Trace Log + Personal Memory Dashboard -->
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <!-- Live Agent Trace Log -->
-          <div class="lg:col-span-5 rounded-2xl border border-[#27272a] bg-[#09090b] p-4 flex flex-col">
-            <div class="flex items-center justify-between gap-2 border-b border-[#27272a] pb-3">
-              <div>
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Live Agent Trace Log</h2>
-                <p class="mt-0.5 text-[11px] text-zinc-500">Orchestrator: <span id="traceAgentLabel" class="text-zinc-300 font-medium">Sidequest</span></p>
-              </div>
-              <span class="rounded-md border border-[#27272a] bg-[#18181b] px-2 py-0.5 font-mono text-[10px] text-zinc-400">2-STAGE</span>
-            </div>
-            <div id="traceLogList" class="mt-3 space-y-2 text-xs font-mono max-h-80 overflow-y-auto pr-1">
-              <div class="rounded-xl border border-[#27272a] bg-[#18181b] px-3 py-2.5 text-zinc-500">
-                Waiting for command...
-              </div>
-            </div>
-          </div>
-
-          <!-- Personal Memory Dashboard -->
-          <div class="lg:col-span-7 rounded-2xl border border-[#27272a] bg-[#09090b] p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272a] pb-3">
-              <div>
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Personal Memory</h2>
-                <p class="mt-0.5 text-[11px] text-zinc-500">Persisted locally in your browser</p>
-              </div>
-            </div>
-
-            <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <!-- Tasks -->
-              <div class="rounded-xl border border-[#27272a] bg-[#18181b] p-3">
-                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Tasks</h3>
-                <ul id="memoryTasksList" class="mt-2 space-y-2 text-xs"></ul>
-              </div>
-
-              <!-- Reminders -->
-              <div class="rounded-xl border border-[#27272a] bg-[#18181b] p-3">
-                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Reminders</h3>
-                <ul id="memoryRemindersList" class="mt-2 space-y-2 text-xs"></ul>
-              </div>
-
-              <!-- Mood Logs -->
-              <div class="rounded-xl border border-[#27272a] bg-[#18181b] p-3">
-                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Mood Logs</h3>
-                <ul id="memoryMoodList" class="mt-2 space-y-2 text-xs"></ul>
-              </div>
-
-              <!-- Health Logs -->
-              <div class="rounded-xl border border-[#27272a] bg-[#18181b] p-3">
-                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Health Habit Logs</h3>
-                <ul id="memoryHealthList" class="mt-2 space-y-2 text-xs"></ul>
-              </div>
-            </div>
-          </div>
-        </div>
+    <!-- Results Section (Auto-scrolled into view on send) -->
+    <section id="resultsSection" class="mt-6 scroll-mt-40 space-y-4">
+      <!-- User Message Bubble -->
+      <div id="userBubbleWrap" class="hidden flex justify-end">
+        <div id="userBubble" class="max-w-[85%] rounded-2xl rounded-tr-sm border border-[#27272a] bg-[#18181b] px-4 py-2.5 text-sm text-zinc-100"></div>
       </div>
-    </details>
+
+      <!-- Working Placeholder -->
+      <div id="workingIndicator" class="hidden items-center gap-2.5 rounded-2xl border border-[#27272a] bg-[#18181b]/70 px-4 py-3 text-xs text-zinc-400">
+        <span class="h-2 w-2 rounded-full bg-sky-400 animate-ping"></span>
+        <span id="workingText">Cherry is working...</span>
+      </div>
+
+      <!-- Friendly Error Banner + Retry -->
+      <div id="statusBanner" class="hidden items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <span id="statusBannerText"></span>
+        <button id="retryBtn" type="button" class="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1 font-medium text-rose-100 hover:bg-rose-500/30 transition">
+          Retry
+        </button>
+      </div>
+
+      <!-- Clean Reply -->
+      <div id="replyCard" class="hidden rounded-2xl border border-[#27272a] bg-[#18181b] px-4 py-3.5">
+        <p id="replyText" class="text-sm leading-relaxed text-zinc-100"></p>
+      </div>
+
+      <!-- Triggered Domain Result Cards -->
+      <div id="resultsGrid" class="space-y-3"></div>
+    </section>
 
     <!-- Subtle Safety Footer -->
-    <footer class="mt-10 border-t border-[#27272a] pt-5 text-center">
-      <p class="text-[11px] text-zinc-500">
-        Health &amp; Mental Wellness agents offer daily habit and wellness support only &mdash; not medical diagnosis or treatment.
+    <footer class="mt-12 text-center">
+      <p class="text-[11px] text-zinc-600">
+        Health &amp; wellness guidance is for daily habit support only &mdash; not medical diagnosis or treatment.
       </p>
     </footer>
   </main>
 
-  <!-- Personalize Your AI Modal -->
-  <div id="personalizeModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="personalizeTitle">
-    <div class="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#27272a] bg-[#18181b] p-5 shadow-2xl">
+  <!-- Minimal Settings Modal -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#27272a] bg-[#18181b] p-5 shadow-2xl max-h-[85vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-[#27272a] pb-3">
-        <div>
-          <h2 id="personalizeTitle" class="text-base font-semibold text-white">Personalize Your AI</h2>
-          <p class="text-xs text-zinc-400">Give your OS a custom name and personality.</p>
-        </div>
-        <button id="closeModalBtn" type="button" aria-label="Close modal" class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white transition">
+        <h2 id="settingsTitle" class="text-sm font-semibold text-white">Settings</h2>
+        <button id="closeSettingsBtn" type="button" aria-label="Close settings" class="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white transition">
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
       </div>
 
-      <div class="mt-4 space-y-4">
+      <div class="mt-4 space-y-5">
+        <!-- 1. AI Name -->
         <div>
-          <label for="agentNameInput" class="block text-xs font-medium text-zinc-300">AI Nickname</label>
-          <input id="agentNameInput" type="text" maxlength="28" placeholder="Sidequest" class="mt-1.5 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none" />
-          <div class="mt-2 flex flex-wrap gap-1.5">
-            <button type="button" class="preset-name-chip rounded-full border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white transition" data-name="Friday">Friday</button>
-            <button type="button" class="preset-name-chip rounded-full border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white transition" data-name="Delulu">Delulu</button>
-            <button type="button" class="preset-name-chip rounded-full border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white transition" data-name="Bestie">Bestie</button>
-            <button type="button" class="preset-name-chip rounded-full border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white transition" data-name="Chitti">Chitti</button>
-            <button type="button" class="preset-name-chip rounded-full border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white transition" data-name="Coach">Coach</button>
+          <label for="agentNameInput" class="block text-xs font-medium text-zinc-300">AI Name</label>
+          <input id="agentNameInput" type="text" maxlength="24" placeholder="Cherry" class="mt-1.5 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none" />
+        </div>
+
+        <!-- 2. Vibe -->
+        <div>
+          <span class="block text-xs font-medium text-zinc-300">Vibe</span>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Calm">Calm</button>
+            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Warm">Warm</button>
+            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Direct">Direct</button>
+            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Witty">Witty</button>
           </div>
         </div>
 
-        <div>
-          <span class="block text-xs font-medium text-zinc-300">Vibe Mode</span>
-          <div id="vibeChipsContainer" class="mt-2 flex flex-wrap gap-2">
-            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Tactical">Tactical</button>
-            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Hype (Gen-Z)">Hype (Gen-Z)</button>
-            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Warm">Warm</button>
-            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Witty Sidekick">Witty Sidekick</button>
-            <button type="button" class="vibe-chip rounded-full border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-zinc-300 transition" data-vibe="Strict Coach">Strict Coach</button>
+        <!-- 3. Auto-Speak Voice + Saved Tasks & Reminders -->
+        <div class="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5">
+          <span class="text-xs font-medium text-zinc-200">Auto-Speak Voice</span>
+          <button id="autoSpeakToggle" type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-transparent bg-sky-500 transition-colors">
+            <span id="autoSpeakKnob" class="pointer-events-none inline-block h-4 w-4 translate-x-4 rounded-full bg-white shadow transition-transform mt-[1px]"></span>
+          </button>
+        </div>
+
+        <div class="rounded-xl border border-[#27272a] bg-[#09090b] p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-medium text-zinc-300">Saved Tasks &amp; Reminders</span>
+            <button id="resetMemoryBtn" type="button" class="text-xs font-medium text-rose-400 hover:text-rose-300 transition">Reset</button>
           </div>
+          <ul id="savedMemoryList" class="mt-2.5 space-y-1.5 text-xs text-zinc-400 max-h-40 overflow-y-auto"></ul>
         </div>
       </div>
 
-      <div class="mt-6 flex items-center justify-end gap-2">
-        <button id="savePersonalizeBtn" type="button" class="w-full rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition">
+      <div class="mt-5">
+        <button id="saveSettingsBtn" type="button" class="w-full rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition">
           Done
         </button>
       </div>
