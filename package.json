@@ -1,0 +1,12 @@
+{
+  "name": "sidequest-os",
+  "version": "1.0.0",
+  "description": "Sidequest OS — Name your AI. Run your life.",
+  "type": "module",
+  "scripts": {
+    "check": "node --check api/agent.js && node --check app.js"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0"
+  }
+}
