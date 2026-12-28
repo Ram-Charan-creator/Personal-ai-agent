@@ -377,10 +377,11 @@ const orbEngine = (() => {
 
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       const item = projected[i];
-      const depthNorm = (item.z + 1) * 0.5;
+      const depthNorm = Math.max(0, Math.min(1, (item.z + 1) * 0.5));
 
       let alpha = 0.24 + Math.pow(depthNorm, 1.35) * 0.76;
       if (state.orbState === 'listening') alpha = Math.min(1, alpha * 1.15);
+      if (!Number.isFinite(alpha)) alpha = 0.5;
 
       let blend = item.p.hemi;
       if (state.orbState === 'thinking') {
