@@ -49,6 +49,7 @@ const state = {
   isSending: false,
   isListening: false,
   isSpeaking: false,
+  voiceLoopActive: false,
   gesturesEnabled: false,
   lastPrompt: '',
   deferredInstallPrompt: null,
@@ -80,7 +81,6 @@ const el = {
   commandInput: document.getElementById('commandInput'),
   micBtn: document.getElementById('micBtn'),
   sendBtn: document.getElementById('sendBtn'),
-  sendBtnText: document.getElementById('sendBtnText'),
   chatColumn: document.getElementById('chatColumn'),
   chatScrollArea: document.getElementById('chatScrollArea'),
   tabChat: document.getElementById('tabChat'),
@@ -470,9 +470,9 @@ function updateLayout() {
   el.workspaceShell.dataset.layout = layout;
 
   if (layout === 'chat-and-preview') {
-    orbEngine.pause();
-    el.miniOrbIndicator.classList.remove('hidden');
-    el.miniOrbIndicator.classList.add('inline-flex');
+    orbEngine.resume();
+    el.miniOrbIndicator.classList.add('hidden');
+    el.miniOrbIndicator.classList.remove('inline-flex');
     el.mobilePreviewBar.classList.remove('hidden');
     el.mobilePreviewBar.classList.add('flex');
 
@@ -645,12 +645,17 @@ function pickBestVoice(isTelugu) {
   if (voices.length === 0) return null;
 
   if (isTelugu) {
-    return voices.find((v) => /te[-_]?IN/i.test(v.lang)) || voices.find((v) => /^te/i.test(v.lang)) || null;
+    return (
+      voices.find((v) => /te[-_]?IN/i.test(v.lang) && /natural|neural|google/i.test(v.name)) ||
+      voices.find((v) => /te[-_]?IN/i.test(v.lang)) ||
+      voices.find((v) => /^te/i.test(v.lang)) ||
+      null
+    );
   }
 
   return (
-    voices.find((v) => /en[-_]?IN/i.test(v.lang) && /natural|google|samantha|rishi|veena/i.test(v.name)) ||
-    voices.find((v) => /en[-_]?US/i.test(v.lang) && /natural|google|samantha|ava|allison/i.test(v.name)) ||
+    voices.find((v) => /en[-_]?IN/i.test(v.lang) && /natural|neural|google|rishi|veena/i.test(v.name)) ||
+    voices.find((v) => /en[-_]?US/i.test(v.lang) && /natural|neural|google|aria|jenny|samantha|ava/i.test(v.name)) ||
     voices.find((v) => /en[-_]?IN/i.test(v.lang)) ||
     voices.find((v) => /^en/i.test(v.lang)) ||
     null
@@ -670,12 +675,18 @@ function stopSpeaking() {
 function speakText(rawText) {
   if (!state.autoSpeak || !('speechSynthesis' in window)) {
     setOrbState('idle');
+    if (state.voiceLoopActive && !state.isListening) {
+      setTimeout(() => startVoiceRecognition(), 350);
+    }
     return;
   }
 
   const text = cleanForSpeech(rawText);
   if (!text) {
     setOrbState('idle');
+    if (state.voiceLoopActive && !state.isListening) {
+      setTimeout(() => startVoiceRecognition(), 350);
+    }
     return;
   }
 
@@ -686,8 +697,8 @@ function speakText(rawText) {
   utterance.lang = hasTeluguScript ? 'te-IN' : 'en-IN';
   const voice = pickBestVoice(hasTeluguScript);
   if (voice) utterance.voice = voice;
-  utterance.rate = 0.96;
-  utterance.pitch = 1.0;
+  utterance.rate = 0.94;
+  utterance.pitch = 1.02;
 
   utterance.onstart = () => {
     state.isSpeaking = true;
@@ -696,10 +707,16 @@ function speakText(rawText) {
   utterance.onend = () => {
     state.isSpeaking = false;
     if (state.orbState === 'speaking') setOrbState('idle');
+    if (state.voiceLoopActive && !state.isListening && !state.isSending) {
+      setTimeout(() => startVoiceRecognition(), 350);
+    }
   };
   utterance.onerror = () => {
     state.isSpeaking = false;
     if (state.orbState === 'speaking') setOrbState('idle');
+    if (state.voiceLoopActive && !state.isListening && !state.isSending) {
+      setTimeout(() => startVoiceRecognition(), 450);
+    }
   };
 
   window.speechSynthesis.speak(utterance);
@@ -750,26 +767,9 @@ function submitVoiceTranscript(transcript) {
   sendMessage(cleaned);
 }
 
-function toggleListening() {
-  if (state.isSending) return;
-  if (state.isListening) {
-    const current = el.commandInput.value.trim();
-    if (current) {
-      submitVoiceTranscript(current);
-    } else {
-      stopListening();
-    }
-    return;
-  }
-
-  stopSpeaking();
-  hideError();
-
-  if (!SpeechRecognitionCtor) {
-    showError('Voice input is not supported in this browser. Type your message instead.', false);
-    el.commandInput.focus();
-    return;
-  }
+function startVoiceRecognition() {
+  if (!SpeechRecognitionCtor || state.isSending || state.isSpeaking) return;
+  if (state.isListening) return;
 
   hasSubmittedVoice = false;
   recognition = new SpeechRecognitionCtor();
@@ -811,9 +811,9 @@ function toggleListening() {
 
   recognition.onerror = (event) => {
     if (event.error === 'no-speech' && state.isListening && !hasSubmittedVoice) {
-      // Keep waiting cleanly if user hasn't started speaking yet
       return;
     }
+    state.voiceLoopActive = false;
     stopListening();
     if (event.error !== 'aborted' && event.error !== 'no-speech') {
       showError('Microphone unavailable. Please type your message instead.', false);
@@ -823,12 +823,11 @@ function toggleListening() {
   recognition.onend = () => {
     const transcript = (latestTranscript || el.commandInput.value).trim();
     if (state.isListening && !hasSubmittedVoice && !transcript) {
-      // Browser ended before speech arrived; restart once cleanly
       try {
         recognition.start();
         return;
       } catch {
-        // fall through to stop
+        // fall through
       }
     }
     stopListening();
@@ -840,9 +839,36 @@ function toggleListening() {
   try {
     recognition.start();
   } catch {
+    state.voiceLoopActive = false;
     stopListening();
     showError('Could not start microphone. Please type your message instead.', false);
   }
+}
+
+function toggleListening() {
+  if (state.isSending) return;
+  if (state.isListening || state.voiceLoopActive) {
+    state.voiceLoopActive = false;
+    const current = el.commandInput.value.trim();
+    if (current && state.isListening) {
+      submitVoiceTranscript(current);
+    } else {
+      stopListening();
+    }
+    return;
+  }
+
+  stopSpeaking();
+  hideError();
+
+  if (!SpeechRecognitionCtor) {
+    showError('Voice input is not supported in this browser. Type your message instead.', false);
+    el.commandInput.focus();
+    return;
+  }
+
+  state.voiceLoopActive = true;
+  startVoiceRecognition();
 }
 
 el.orbTriggerBtn.addEventListener('click', toggleListening);
@@ -1519,7 +1545,7 @@ async function sendMessage(rawText) {
 
   el.commandInput.value = '';
   el.sendBtn.disabled = true;
-  el.sendBtnText.textContent = '...';
+  el.sendBtn.classList.add('animate-pulse');
   setOrbState('thinking');
 
   state.history.push({ role: 'user', text });
@@ -1598,7 +1624,7 @@ async function sendMessage(rawText) {
     clearTimeout(timeoutId);
     state.isSending = false;
     el.sendBtn.disabled = false;
-    el.sendBtnText.textContent = 'Send';
+    el.sendBtn.classList.remove('animate-pulse');
     updateLayout();
   }
 }
